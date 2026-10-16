@@ -67,7 +67,12 @@ func NewBacklogApp(st store.Backend) *BacklogApp {
 		ShowAboutDialog(w)
 	})
 	settingsMenuItem := fyne.NewMenuItem("Settings…", func() {
-		ShowSettingsDialog(w, st)
+		ShowSettingsDialog(w, st, func() {
+			if bApp.tray != nil {
+				bApp.tray.Refresh()
+				bApp.tray.usage.RequestRefresh()
+			}
+		})
 	})
 	settingsMenuItem.Shortcut = &desktop.CustomShortcut{
 		KeyName:  fyne.KeyComma,

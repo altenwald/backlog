@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -15,6 +16,8 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/systray"
 	"github.com/altenwald/backlog/pkg/store"
+	"github.com/altenwald/backlog/pkg/trayquota"
+	"github.com/altenwald/backlog/pkg/usage"
 )
 
 type TrayManager struct {
@@ -24,6 +27,7 @@ type TrayManager struct {
 	iconBytes  []byte
 	iconRes    fyne.Resource
 	onAddClick func()
+	usage      *usage.Monitor
 }
 
 func NewTrayManager(app fyne.App, window fyne.Window, st store.Backend, onAddClick func()) *TrayManager {
@@ -39,10 +43,23 @@ func NewTrayManager(app fyne.App, window fyne.Window, st store.Backend, onAddCli
 		iconBytes:  rawPNG,
 		iconRes:    themedRes,
 		onAddClick: onAddClick,
+		usage:      usage.NewMonitor(configuredUsageProviders(app.Preferences())...),
 	}
 
 	if desk, ok := app.(desktop.App); ok {
 		desk.SetSystemTrayIcon(tm.iconRes)
+		trayquota.Install()
+		ctx, cancel := context.WithCancel(context.Background())
+		app.Lifecycle().SetOnStarted(func() {
+			go tm.usage.Run(ctx, func() {
+				fyne.Do(func() {
+					if ctx.Err() == nil {
+						tm.Refresh()
+					}
+				})
+			})
+		})
+		app.Lifecycle().SetOnStopped(cancel)
 	}
 
 	tm.Refresh()
@@ -138,8 +155,31 @@ func (tm *TrayManager) Refresh() {
 		addItem,
 		projectsSubmenu,
 		fyne.NewMenuItemSeparator(),
-		quitItem,
 	}
+	for _, snapshot := range tm.usage.Snapshot() {
+		if !usageEnabled(tm.app.Preferences(), snapshot.Name) {
+			continue
+		}
+		label := snapshot.Name
+		if !snapshot.FiveHour.Available && !snapshot.Weekly.Available {
+			label += " (no data)"
+		}
+		name := fyne.NewMenuItem(label, nil)
+		name.Disabled = true
+		menuItems = append(menuItems, name)
+		for i, window := range []usage.Window{snapshot.FiveHour, snapshot.Weekly} {
+			if !window.Available {
+				continue
+			}
+			row := fyne.NewMenuItem(trayquota.Label(window.Remaining, window.Available, i == 1), nil)
+			row.Disabled = true
+			menuItems = append(menuItems, row)
+		}
+	}
+	if len(menuItems) > 4 {
+		menuItems = append(menuItems, fyne.NewMenuItemSeparator())
+	}
+	menuItems = append(menuItems, quitItem)
 
 	menu := fyne.NewMenu("Backlog", menuItems...)
 	desk.SetSystemTrayMenu(menu)

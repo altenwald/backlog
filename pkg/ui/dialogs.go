@@ -18,6 +18,7 @@ import (
 	"github.com/altenwald/backlog/pkg/model"
 	"github.com/altenwald/backlog/pkg/server"
 	"github.com/altenwald/backlog/pkg/store"
+	"github.com/altenwald/backlog/pkg/usage"
 	"github.com/altenwald/backlog/pkg/version"
 )
 
@@ -400,7 +401,7 @@ var (
 // ShowSettingsDialog opens the application settings window.
 // The core Backlog instructions are shown read-only; the user can freely edit
 // the custom instructions section that is appended to the core prompt.
-func ShowSettingsDialog(parent fyne.Window, st store.Backend) {
+func ShowSettingsDialog(parent fyne.Window, st store.Backend, onSaved ...func()) {
 	activeSettingsMu.Lock()
 	if activeSettingsWindow != nil {
 		win := activeSettingsWindow
@@ -506,7 +507,17 @@ func ShowSettingsDialog(parent fyne.Window, st store.Backend) {
 	)
 
 	// ── Layout ─────────────────────────────────────────────────────────────
+	aiSection := container.NewVBox(widget.NewLabel("Show usage in the menu bar"))
+	aiChecks := make(map[string]*widget.Check)
+	for _, provider := range usage.DefaultProviders() {
+		name := provider.Name()
+		check := widget.NewCheck(name, nil)
+		check.SetChecked(usageEnabled(appInstance.Preferences(), name))
+		aiChecks[name] = check
+		aiSection.Add(check)
+	}
 	tabs := container.NewAppTabs(
+		container.NewTabItemWithIcon("AI Usage", theme.SettingsIcon(), aiSection),
 		container.NewTabItemWithIcon("Custom Instructions", theme.DocumentCreateIcon(), customSection),
 		container.NewTabItemWithIcon("Core Instructions", theme.InfoIcon(), coreSection),
 	)
@@ -520,6 +531,14 @@ func ShowSettingsDialog(parent fyne.Window, st store.Backend) {
 		if err := st.SaveMCPUserInstructions(text); err != nil {
 			dialog.ShowError(err, win)
 			return
+		}
+		for name, check := range aiChecks {
+			appInstance.Preferences().SetBool(usagePreferenceKey(name), check.Checked)
+		}
+		for _, callback := range onSaved {
+			if callback != nil {
+				callback()
+			}
 		}
 		win.Close()
 	})

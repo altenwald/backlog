@@ -58,6 +58,47 @@ See [Sharing projects on the LAN](#sharing-projects-on-the-lan) for setup and ac
 
 ---
 
+## AI usage in the menu bar
+
+After **Switch Project**, the tray menu shows Codex, Claude and Antigravity.
+Choose which providers to show in **Settings → AI Usage**. All three are enabled
+by default. Saving applies the selection immediately and remembers it on this
+machine. Disabled providers are hidden and skipped by subsequent quota captures.
+Each provider has up to two rows of ten cells: blue for the remaining 5-hour quota,
+green for the remaining weekly quota. Each cell represents approximately 10%.
+Gray cells are consumed quota. Missing or expired windows are omitted.
+When neither window is available, only the provider name with `(no data)` is shown.
+No reset dates are shown in the menu.
+
+On macOS, a native menu view draws identically sized cells. Other platforms use
+ten Unicode block-element characters as a monochrome fallback; their exact
+appearance depends on the system menu font. No emoji are used.
+
+Capture is isolated in `pkg/usage`, behind `Provider.Capture(ctx)`. It runs in
+parallel in the background every two minutes, with a timeout per provider.
+Opening the menu only reads cached values. Data older than ten minutes, or past
+its reported reset time, is hidden until refreshed.
+
+- **Codex:** uses the installed `codex app-server` and its signed-in account.
+  Windows are identified by their duration, not their position in the response;
+  a plan that exposes only a weekly quota leaves the 5-hour row unavailable.
+- **Claude:** reads the Claude Code OAuth credential from the macOS Keychain
+  (`Claude Code-credentials`), or `.claude/.credentials.json` elsewhere, and
+  queries Anthropic's OAuth usage endpoint. This endpoint is an implementation
+  detail isolated in the adapter. Backlog does not store or refresh credentials;
+  open Claude Code to renew an expired session. A custom `CLAUDE_CONFIG_DIR`
+  uses that directory's credentials file.
+- **Antigravity:** runs `agy --print /usage --output-format json`. This is a quota
+  command, not a task for a model. When independent model groups have different
+  allowances, each row shows the lowest remaining percentage across available
+  groups, never their sum.
+
+The CLIs must be installed and signed in. Backlog also checks `~/.local/bin`,
+`/opt/homebrew/bin` and `/usr/local/bin` when the desktop PATH is minimal. Provider
+failures do not interrupt the menu or discard a still-fresh snapshot.
+
+---
+
 ## Installation & Build
 
 ### Requirements
