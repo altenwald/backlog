@@ -3,6 +3,9 @@ package usage
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -24,6 +27,83 @@ func TestClaudeMissingIsNotZero(t *testing.T) {
 	}
 	if _, e = parseClaude([]byte(`{"five_hour":{"utilization":-1}}`)); e == nil {
 		t.Fatal("accepted impossible quota")
+	}
+}
+
+func TestClaudeDesktopHistoryParsing(t *testing.T) {
+	now := time.Now()
+	nowMs := now.UnixMilli()
+
+	// 1. Fresh sample with both 5h (6% used => 94% remaining) and weekly (1% used => 99% remaining)
+	freshJSON := fmt.Sprintf(`{"version":2,"samples":[{"t":%d,"org":"org-1","u":{"fh":6,"sd":1,"xu":100}}]}`, nowMs-60000)
+	q, e := parseClaudeDesktop([]byte(freshJSON), now)
+	if e != nil {
+		t.Fatalf("unexpected error parsing fresh desktop history: %v", e)
+	}
+	if !q.FiveHour.Available || q.FiveHour.Remaining != 94 {
+		t.Fatalf("expected five_hour 94%% remaining, got %+v", q.FiveHour)
+	}
+	if !q.Weekly.Available || q.Weekly.Remaining != 99 {
+		t.Fatalf("expected weekly 99%% remaining, got %+v", q.Weekly)
+	}
+
+	// 2. Sample where 5h is older than 5 hours but weekly (< 7 days) is still active
+	fourHoursAgoMs := now.Add(-6 * time.Hour).UnixMilli()
+	olderJSON := fmt.Sprintf(`{"version":2,"samples":[{"t":%d,"org":"org-1","u":{"fh":50,"sd":20}}]}`, fourHoursAgoMs)
+	q, e = parseClaudeDesktop([]byte(olderJSON), now)
+	if e != nil {
+		t.Fatalf("unexpected error: %v", e)
+	}
+	if q.FiveHour.Available {
+		t.Fatalf("five_hour should be unavailable when sample is older than 5 hours, got %+v", q.FiveHour)
+	}
+	if !q.Weekly.Available || q.Weekly.Remaining != 80 {
+		t.Fatalf("expected weekly 80%% remaining, got %+v", q.Weekly)
+	}
+
+	// 3. Stale sample older than 7 days => ErrUnavailable
+	staleMs := now.Add(-8 * 24 * time.Hour).UnixMilli()
+	staleJSON := fmt.Sprintf(`{"version":2,"samples":[{"t":%d,"org":"org-1","u":{"fh":10,"sd":10}}]}`, staleMs)
+	if _, e = parseClaudeDesktop([]byte(staleJSON), now); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("expected ErrUnavailable for stale sample, got %v", e)
+	}
+
+	// 4. Empty samples => ErrUnavailable
+	if _, e = parseClaudeDesktop([]byte(`{"version":2,"samples":[]}`), now); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("expected ErrUnavailable for empty samples, got %v", e)
+	}
+
+	// 5. Corrupt JSON => error
+	if _, e = parseClaudeDesktop([]byte(`{invalid json`), now); e == nil {
+		t.Fatal("expected error for invalid json")
+	}
+}
+
+func TestClaudeCaptureFallbackToDesktop(t *testing.T) {
+	// Point to empty directory for Claude Code so OAuth fails
+	codeDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", codeDir)
+
+	// Set up temporary Claude Desktop directory with plan-usage-history.json
+	desktopDir := t.TempDir()
+	t.Setenv("CLAUDE_DESKTOP_DIR", desktopDir)
+
+	now := time.Now()
+	historyData := fmt.Sprintf(`{"version":2,"samples":[{"t":%d,"org":"org-1","u":{"fh":10,"sd":25}}]}`, now.UnixMilli())
+	if err := os.WriteFile(filepath.Join(desktopDir, "plan-usage-history.json"), []byte(historyData), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := Claude{}
+	q, err := c.Capture(context.Background())
+	if err != nil {
+		t.Fatalf("expected capture to succeed via desktop fallback, got %v", err)
+	}
+	if !q.FiveHour.Available || q.FiveHour.Remaining != 90 {
+		t.Fatalf("expected five_hour 90%% remaining, got %+v", q.FiveHour)
+	}
+	if !q.Weekly.Available || q.Weekly.Remaining != 75 {
+		t.Fatalf("expected weekly 75%% remaining, got %+v", q.Weekly)
 	}
 }
 func TestAntigravityMinimumAcrossPools(t *testing.T) {

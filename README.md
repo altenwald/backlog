@@ -84,10 +84,12 @@ its reported reset time, is hidden until refreshed.
   a plan that exposes only a weekly quota leaves the 5-hour row unavailable.
 - **Claude:** reads the Claude Code OAuth credential from the macOS Keychain
   (`Claude Code-credentials`), or `.claude/.credentials.json` elsewhere, and
-  queries Anthropic's OAuth usage endpoint. This endpoint is an implementation
-  detail isolated in the adapter. Backlog does not store or refresh credentials;
-  open Claude Code to renew an expired session. A custom `CLAUDE_CONFIG_DIR`
-  uses that directory's credentials file.
+  queries Anthropic's OAuth usage endpoint. When Claude Code credentials are
+  unavailable or expired, Backlog falls back to Claude Desktop's local plan usage
+  history (`plan-usage-history.json` in Claude's application support directory, or
+  a custom `CLAUDE_DESKTOP_DIR`). Backlog does not store or refresh credentials;
+  open Claude Code or Claude Desktop to refresh session quotas. A custom
+  `CLAUDE_CONFIG_DIR` uses that directory's credentials file.
 - **Antigravity:** runs `agy --print /usage --output-format json`. This is a quota
   command, not a task for a model. When independent model groups have different
   allowances, each row shows the lowest remaining percentage across available
