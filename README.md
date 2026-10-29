@@ -39,8 +39,16 @@ Each project has its own **SQLite database** for portable backups. Share selecte
 
 ### 🪟 Menu Bar / System Tray Resident App
 * **Always-Visible Metric**: Displays the active project and pending ratio at all times (`[Project] 4/12`).
+* **Overdue Warnings**: Displays `⚠️ N` when scheduled tasks are overdue, with direct clickable shortcuts to each overdue task in the menu.
 * **Instant Project Switcher**: Switch active projects directly from the menu bar.
 * **Quick Task Creation**: Instant shortcut to launch the "New Task" dialog.
+
+### ⏰ Scheduled & Recurring Tasks
+* **Flexible Periodicities**: Configure recurrence rules including Daily (with weekdays-only option), Weekly (custom multi-week intervals and specific days), Monthly, Yearly, and After Completion (+N days after resolution).
+* **Auto-Regeneration**: Marking a recurring task as done automatically calculates the next due slot and persists the next occurrence.
+* **Dual Notifications ("Hacerse escuchar")**:
+  * **For Humans**: Audible system alert and native OS notification banner, persistent menu bar indicator, and direct clickable shortcuts in the tray.
+  * **For AI Agents**: Proactive overdue warning banners injected into MCP responses, `get_overdue_tasks` tool, and `backlog://due-tasks` real-time resource.
 
 ### 🤖 AI Agent & MCP Integration
 * **Model Context Protocol (MCP)**:
