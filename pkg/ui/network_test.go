@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2/test"
 	"github.com/altenwald/backlog/pkg/model"
@@ -65,6 +66,21 @@ func TestReapplyTaskDraftKeepsConcurrentUneditedFields(t *testing.T) {
 	merged := reapplyTaskDraft(base, draft, current)
 	if merged.Title != "My title" || merged.Assignee != "B" || merged.Size != model.SizeXL {
 		t.Fatalf("reapplying draft overwrote other edits: %+v", merged)
+	}
+
+	// Test DueAt and Recurrence rebasing
+	past := time.Now().Add(-time.Hour)
+	future := time.Now().Add(24 * time.Hour)
+	rec := &model.RecurrenceRule{Cadence: model.CadenceDaily, Interval: 1}
+	base2 := model.Task{ID: "2", Title: "T2", DueAt: &past}
+	draft2 := base2
+	draft2.DueAt = &future
+	draft2.Recurrence = rec
+	current2 := base2
+	current2.Assignee = "worker"
+	merged2 := reapplyTaskDraft(base2, draft2, current2)
+	if merged2.Assignee != "worker" || merged2.DueAt != &future || merged2.Recurrence != rec {
+		t.Fatalf("reapplying due/rec failed: %+v", merged2)
 	}
 }
 

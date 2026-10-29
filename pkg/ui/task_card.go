@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -175,6 +176,20 @@ func NewTaskRow(task model.Task, callbacks TaskCardCallbacks) fyne.CanvasObject 
 		assigneeBadge = MakeBadge(FormatAssignee(task.Assignee), AssigneeBadgeColor(), theme.Color(theme.ColorNameForeground))
 	}
 
+	var dueBadge fyne.CanvasObject
+	if task.DueAt != nil {
+		if !task.Done && !task.DueAt.After(time.Now()) {
+			dueBadge = MakeBadge("⚠️ Due: "+task.DueAt.Local().Format("Jan 02 15:04"), color.NRGBA{R: 200, G: 50, B: 50, A: 255}, theme.Color(theme.ColorNameForeground))
+		} else {
+			dueBadge = MakeBadge("📅 Due: "+task.DueAt.Local().Format("Jan 02 15:04"), color.NRGBA{R: 45, G: 120, B: 180, A: 255}, theme.Color(theme.ColorNameForeground))
+		}
+	}
+
+	var recBadge fyne.CanvasObject
+	if task.Recurrence != nil {
+		recBadge = MakeBadge("🔁 "+recurrenceToOption(task.Recurrence), color.NRGBA{R: 120, G: 60, B: 160, A: 255}, theme.Color(theme.ColorNameForeground))
+	}
+
 	// Action buttons
 	editBtn := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
 		if callbacks.OnEdit != nil {
@@ -192,6 +207,12 @@ func NewTaskRow(task model.Task, callbacks TaskCardCallbacks) fyne.CanvasObject 
 
 	// Ensure parent badge, dep badge, assignee and buttons are always flushed cleanly to the right edge
 	tagRowItems := []fyne.CanvasObject{layout.NewSpacer()}
+	if dueBadge != nil {
+		tagRowItems = append(tagRowItems, dueBadge)
+	}
+	if recBadge != nil {
+		tagRowItems = append(tagRowItems, recBadge)
+	}
 	if parentBadge != nil {
 		tagRowItems = append(tagRowItems, parentBadge)
 	}

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -10,16 +11,18 @@ import (
 )
 
 type FilterBar struct {
-	container      *fyne.Container
-	searchEntry    *widget.Entry
-	hideDoneCheck  *widget.Check
-	buttons        []*widget.Button
-	currentTier    *model.Tier
-	currentSize    *model.Size
-	currentDone    *bool
-	currentSearch  string
-	lastSummary    *model.Summary
-	onFilterChange func(filter model.TaskFilter)
+	container        *fyne.Container
+	searchEntry      *widget.Entry
+	hideDoneCheck    *widget.Check
+	overdueCheck     *widget.Check
+	buttons          []*widget.Button
+	currentTier      *model.Tier
+	currentSize      *model.Size
+	currentDone      *bool
+	currentDueBefore *time.Time
+	currentSearch    string
+	lastSummary      *model.Summary
+	onFilterChange   func(filter model.TaskFilter)
 }
 
 func NewFilterBar(onFilterChange func(filter model.TaskFilter)) *FilterBar {
@@ -47,6 +50,16 @@ func NewFilterBar(onFilterChange func(filter model.TaskFilter)) *FilterBar {
 		fb.emit()
 	})
 	fb.hideDoneCheck.Checked = true
+
+	fb.overdueCheck = widget.NewCheck("⚠️ Overdue", func(checked bool) {
+		if checked {
+			now := time.Now()
+			fb.currentDueBefore = &now
+		} else {
+			fb.currentDueBefore = nil
+		}
+		fb.emit()
+	})
 
 	btnAll := widget.NewButton("All", func() {
 		fb.currentTier = nil
@@ -97,7 +110,8 @@ func NewFilterBar(onFilterChange func(filter model.TaskFilter)) *FilterBar {
 		btnAll, btnT1, btnT2, btnT3, btnT4, btnT5,
 	)
 
-	searchRow := container.NewBorder(nil, nil, nil, fb.hideDoneCheck, fb.searchEntry)
+	checksRow := container.NewHBox(fb.overdueCheck, fb.hideDoneCheck)
+	searchRow := container.NewBorder(nil, nil, nil, checksRow, fb.searchEntry)
 	fb.container = container.NewVBox(searchRow, tierRow)
 
 	return fb
@@ -144,20 +158,22 @@ func (fb *FilterBar) UpdateCounts(sum *model.Summary) {
 func (fb *FilterBar) emit() {
 	if fb.onFilterChange != nil {
 		fb.onFilterChange(model.TaskFilter{
-			Tier:   fb.currentTier,
-			Size:   fb.currentSize,
-			Done:   fb.currentDone,
-			Search: fb.currentSearch,
+			Tier:      fb.currentTier,
+			Size:      fb.currentSize,
+			Done:      fb.currentDone,
+			DueBefore: fb.currentDueBefore,
+			Search:    fb.currentSearch,
 		})
 	}
 }
 
 func (fb *FilterBar) CurrentFilter() model.TaskFilter {
 	return model.TaskFilter{
-		Tier:   fb.currentTier,
-		Size:   fb.currentSize,
-		Done:   fb.currentDone,
-		Search: fb.currentSearch,
+		Tier:      fb.currentTier,
+		Size:      fb.currentSize,
+		Done:      fb.currentDone,
+		DueBefore: fb.currentDueBefore,
+		Search:    fb.currentSearch,
 	}
 }
 

@@ -22,6 +22,102 @@ import (
 	"github.com/altenwald/backlog/pkg/version"
 )
 
+var recurrenceOptions = []string{
+	"None",
+	"Daily",
+	"Daily (Weekdays only)",
+	"Weekly",
+	"Bi-weekly (Every 2 weeks)",
+	"Monthly",
+	"After completion (+1 day)",
+	"After completion (+3 days)",
+	"After completion (+7 days)",
+}
+
+func recurrenceToOption(r *model.RecurrenceRule) string {
+	if r == nil {
+		return "None"
+	}
+	switch r.Cadence {
+	case model.CadenceDaily:
+		if r.WeekdaysOnly {
+			return "Daily (Weekdays only)"
+		}
+		return "Daily"
+	case model.CadenceWeekly:
+		if r.Interval == 2 {
+			return "Bi-weekly (Every 2 weeks)"
+		}
+		return "Weekly"
+	case model.CadenceMonthly:
+		return "Monthly"
+	case model.CadenceAfterCompletion:
+		switch r.Interval {
+		case 1:
+			return "After completion (+1 day)"
+		case 3:
+			return "After completion (+3 days)"
+		case 7:
+			return "After completion (+7 days)"
+		default:
+			return fmt.Sprintf("After completion (+%d days)", r.Interval)
+		}
+	}
+	return "None"
+}
+
+func optionToRecurrence(opt string) *model.RecurrenceRule {
+	switch opt {
+	case "Daily":
+		return &model.RecurrenceRule{Cadence: model.CadenceDaily, Interval: 1}
+	case "Daily (Weekdays only)":
+		return &model.RecurrenceRule{Cadence: model.CadenceDaily, Interval: 1, WeekdaysOnly: true}
+	case "Weekly":
+		return &model.RecurrenceRule{Cadence: model.CadenceWeekly, Interval: 1}
+	case "Bi-weekly (Every 2 weeks)":
+		return &model.RecurrenceRule{Cadence: model.CadenceWeekly, Interval: 2}
+	case "Monthly":
+		return &model.RecurrenceRule{Cadence: model.CadenceMonthly, Interval: 1}
+	case "After completion (+1 day)":
+		return &model.RecurrenceRule{Cadence: model.CadenceAfterCompletion, Interval: 1}
+	case "After completion (+3 days)":
+		return &model.RecurrenceRule{Cadence: model.CadenceAfterCompletion, Interval: 3}
+	case "After completion (+7 days)":
+		return &model.RecurrenceRule{Cadence: model.CadenceAfterCompletion, Interval: 7}
+	default:
+		if strings.HasPrefix(opt, "After completion (+") {
+			var days int
+			if _, err := fmt.Sscanf(opt, "After completion (+%d days)", &days); err == nil && days > 0 {
+				return &model.RecurrenceRule{Cadence: model.CadenceAfterCompletion, Interval: days}
+			}
+		}
+		return nil
+	}
+}
+
+func parseUIDueAt(s string) *time.Time {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	loc := time.Local
+	layouts := []string{
+		"2006-01-02 15:04",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+		"02/01/2006 15:04",
+		"02/01/2006",
+		time.RFC3339,
+	}
+	for _, layout := range layouts {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			utc := t.UTC()
+			return &utc
+		}
+	}
+	return nil
+}
+
 func ShowAddTaskDialog(parent fyne.Window, projectSlug string, onSave func(task model.Task)) {
 	titleEntry := widget.NewEntry()
 	titleEntry.SetPlaceHolder("Task title...")
@@ -29,7 +125,7 @@ func ShowAddTaskDialog(parent fyne.Window, projectSlug string, onSave func(task 
 	descEntry := widget.NewMultiLineEntry()
 	descEntry.Wrapping = fyne.TextWrapWord
 	descEntry.TextStyle = fyne.TextStyle{Monospace: true}
-	descEntry.SetMinRowsVisible(6)
+	descEntry.SetMinRowsVisible(5)
 	descEntry.SetPlaceHolder("Details and context (Markdown supported)...")
 
 	parentEntry := widget.NewEntry()
@@ -40,6 +136,12 @@ func ShowAddTaskDialog(parent fyne.Window, projectSlug string, onSave func(task 
 
 	assigneeEntry := widget.NewEntry()
 	assigneeEntry.SetPlaceHolder("e.g. @claude, @manuel...")
+
+	dueEntry := widget.NewEntry()
+	dueEntry.SetPlaceHolder("YYYY-MM-DD HH:MM (e.g. 2026-10-30 09:00, optional)")
+
+	recurrenceSelect := widget.NewSelect(recurrenceOptions, nil)
+	recurrenceSelect.SetSelected("None")
 
 	sizeSelect := widget.NewSelect([]string{"XS", "S", "M", "L", "XL"}, nil)
 	sizeSelect.SetSelected("M")
@@ -56,12 +158,14 @@ func ShowAddTaskDialog(parent fyne.Window, projectSlug string, onSave func(task 
 	resEntry := widget.NewMultiLineEntry()
 	resEntry.Wrapping = fyne.TextWrapWord
 	resEntry.TextStyle = fyne.TextStyle{Monospace: true}
-	resEntry.SetMinRowsVisible(3)
+	resEntry.SetMinRowsVisible(2)
 	resEntry.SetPlaceHolder("Implementation details / resolution summary (optional)...")
 
 	items := []*widget.FormItem{
 		widget.NewFormItem("Title", titleEntry),
 		widget.NewFormItem("Description", descEntry),
+		widget.NewFormItem("Due Date / Time", dueEntry),
+		widget.NewFormItem("Recurrence", recurrenceSelect),
 		widget.NewFormItem("Parent Task ID", parentEntry),
 		widget.NewFormItem("Depends on", dependsEntry),
 		widget.NewFormItem("Assignee", assigneeEntry),
@@ -89,6 +193,9 @@ func ShowAddTaskDialog(parent fyne.Window, projectSlug string, onSave func(task 
 			}
 		}
 
+		dueAt := parseUIDueAt(dueEntry.Text)
+		rec := optionToRecurrence(recurrenceSelect.Selected)
+
 		task := model.Task{
 			Title:       strings.TrimSpace(titleEntry.Text),
 			Description: strings.TrimSpace(descEntry.Text),
@@ -98,6 +205,8 @@ func ShowAddTaskDialog(parent fyne.Window, projectSlug string, onSave func(task 
 			Size:        model.Size(sizeSelect.Selected),
 			Tier:        model.Tier(tierNum),
 			Resolution:  strings.TrimSpace(resEntry.Text),
+			DueAt:       dueAt,
+			Recurrence:  rec,
 		}
 
 		if onSave != nil {
@@ -105,7 +214,7 @@ func ShowAddTaskDialog(parent fyne.Window, projectSlug string, onSave func(task 
 		}
 	}, parent)
 
-	d.Resize(fyne.NewSize(680, 600))
+	d.Resize(fyne.NewSize(680, 640))
 	d.Show()
 }
 
@@ -116,7 +225,7 @@ func ShowEditTaskDialog(parent fyne.Window, task model.Task, onSave func(task mo
 	descEntry := widget.NewMultiLineEntry()
 	descEntry.Wrapping = fyne.TextWrapWord
 	descEntry.TextStyle = fyne.TextStyle{Monospace: true}
-	descEntry.SetMinRowsVisible(6)
+	descEntry.SetMinRowsVisible(5)
 	descEntry.SetText(task.Description)
 
 	parentEntry := widget.NewEntry()
@@ -130,6 +239,27 @@ func ShowEditTaskDialog(parent fyne.Window, task model.Task, onSave func(task mo
 	assigneeEntry := widget.NewEntry()
 	assigneeEntry.SetPlaceHolder("e.g. @claude, @manuel...")
 	assigneeEntry.SetText(task.Assignee)
+
+	dueEntry := widget.NewEntry()
+	dueEntry.SetPlaceHolder("YYYY-MM-DD HH:MM (leave empty to clear)")
+	if task.DueAt != nil {
+		dueEntry.SetText(task.DueAt.Local().Format("2006-01-02 15:04"))
+	}
+
+	currentRecOpt := recurrenceToOption(task.Recurrence)
+	opts := recurrenceOptions
+	hasCurrent := false
+	for _, o := range opts {
+		if o == currentRecOpt {
+			hasCurrent = true
+			break
+		}
+	}
+	if !hasCurrent && currentRecOpt != "None" {
+		opts = append([]string{currentRecOpt}, opts...)
+	}
+	recurrenceSelect := widget.NewSelect(opts, nil)
+	recurrenceSelect.SetSelected(currentRecOpt)
 
 	sizeSelect := widget.NewSelect([]string{"XS", "S", "M", "L", "XL"}, nil)
 	sizeSelect.SetSelected(string(task.Size))
@@ -151,13 +281,15 @@ func ShowEditTaskDialog(parent fyne.Window, task model.Task, onSave func(task mo
 	resEntry := widget.NewMultiLineEntry()
 	resEntry.Wrapping = fyne.TextWrapWord
 	resEntry.TextStyle = fyne.TextStyle{Monospace: true}
-	resEntry.SetMinRowsVisible(4)
+	resEntry.SetMinRowsVisible(3)
 	resEntry.SetPlaceHolder("Summary of implementation details, architectural decisions, and resolution (Markdown supported)...")
 	resEntry.SetText(task.Resolution)
 
 	items := []*widget.FormItem{
 		widget.NewFormItem("Title", titleEntry),
 		widget.NewFormItem("Description", descEntry),
+		widget.NewFormItem("Due Date / Time", dueEntry),
+		widget.NewFormItem("Recurrence", recurrenceSelect),
 		widget.NewFormItem("Parent Task ID", parentEntry),
 		widget.NewFormItem("Depends on", dependsEntry),
 		widget.NewFormItem("Assignee", assigneeEntry),
@@ -185,6 +317,9 @@ func ShowEditTaskDialog(parent fyne.Window, task model.Task, onSave func(task mo
 			}
 		}
 
+		dueAt := parseUIDueAt(dueEntry.Text)
+		rec := optionToRecurrence(recurrenceSelect.Selected)
+
 		updated := task
 		updated.Title = strings.TrimSpace(titleEntry.Text)
 		updated.Description = strings.TrimSpace(descEntry.Text)
@@ -194,13 +329,15 @@ func ShowEditTaskDialog(parent fyne.Window, task model.Task, onSave func(task mo
 		updated.Size = model.Size(sizeSelect.Selected)
 		updated.Tier = model.Tier(tierNum)
 		updated.Resolution = strings.TrimSpace(resEntry.Text)
+		updated.DueAt = dueAt
+		updated.Recurrence = rec
 
 		if onSave != nil {
 			onSave(updated)
 		}
 	}, parent)
 
-	d.Resize(fyne.NewSize(680, 600))
+	d.Resize(fyne.NewSize(680, 640))
 	d.Show()
 }
 

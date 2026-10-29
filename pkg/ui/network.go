@@ -267,7 +267,24 @@ func (ba *BacklogApp) runMutation(fn func() error) {
 func (ba *BacklogApp) editTask(slug string, task model.Task) {
 	ShowEditTaskDialog(ba.window, task, func(updated model.Task) {
 		go func() {
-			_, e := ba.store.UpdateTask(slug, model.TaskUpdate{ID: updated.ID, Title: updated.Title, Description: &updated.Description, ParentID: updated.ParentID, DependsOn: updated.DependsOn, Size: updated.Size, Tier: updated.Tier, Resolution: updated.Resolution, Assignee: updated.Assignee, ExpectedUpdatedAt: &task.UpdatedAt})
+			clearDueAt := (task.DueAt != nil && updated.DueAt == nil)
+			clearRecurrence := (task.Recurrence != nil && updated.Recurrence == nil)
+			_, e := ba.store.UpdateTask(slug, model.TaskUpdate{
+				ID:                updated.ID,
+				Title:             updated.Title,
+				Description:       &updated.Description,
+				ParentID:          updated.ParentID,
+				DependsOn:         updated.DependsOn,
+				Size:              updated.Size,
+				Tier:              updated.Tier,
+				Resolution:        updated.Resolution,
+				Assignee:          updated.Assignee,
+				DueAt:             updated.DueAt,
+				ClearDueAt:        clearDueAt,
+				Recurrence:        updated.Recurrence,
+				ClearRecurrence:   clearRecurrence,
+				ExpectedUpdatedAt: &task.UpdatedAt,
+			})
 			if e == nil {
 				return
 			}
@@ -357,6 +374,12 @@ func reapplyTaskDraft(base, draft, current model.Task) model.Task {
 	}
 	if draft.Assignee != base.Assignee {
 		current.Assignee = draft.Assignee
+	}
+	if !reflect.DeepEqual(draft.DueAt, base.DueAt) {
+		current.DueAt = draft.DueAt
+	}
+	if !reflect.DeepEqual(draft.Recurrence, base.Recurrence) {
+		current.Recurrence = draft.Recurrence
 	}
 	return current
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -189,10 +190,31 @@ func (dv *TaskDetailView) ShowTask(task model.Task) {
 		assignBadge := MakeBadge(FormatAssignee(task.Assignee), AssigneeBadgeColor(), theme.Color(theme.ColorNameForeground))
 		dv.badgesRow.Add(assignBadge)
 	}
+
+	if task.DueAt != nil {
+		if !task.Done && !task.DueAt.After(time.Now()) {
+			dueBadge := MakeBadge("⚠️ Overdue: "+task.DueAt.Local().Format("2006-01-02 15:04"), color.NRGBA{R: 200, G: 50, B: 50, A: 255}, theme.Color(theme.ColorNameForeground))
+			dv.badgesRow.Add(dueBadge)
+		} else {
+			dueBadge := MakeBadge("📅 Due: "+task.DueAt.Local().Format("2006-01-02 15:04"), color.NRGBA{R: 45, G: 120, B: 180, A: 255}, theme.Color(theme.ColorNameForeground))
+			dv.badgesRow.Add(dueBadge)
+		}
+	}
+
+	if task.Recurrence != nil {
+		recBadge := MakeBadge("🔁 "+recurrenceToOption(task.Recurrence), color.NRGBA{R: 120, G: 60, B: 160, A: 255}, theme.Color(theme.ColorNameForeground))
+		dv.badgesRow.Add(recBadge)
+	}
 	dv.badgesRow.Refresh()
 
 	// Timestamps
 	var timeParts []string
+	if task.DueAt != nil {
+		timeParts = append(timeParts, fmt.Sprintf("Due %s", task.DueAt.Local().Format("2006-01-02 15:04")))
+	}
+	if task.Recurrence != nil {
+		timeParts = append(timeParts, fmt.Sprintf("Repeats %s", recurrenceToOption(task.Recurrence)))
+	}
 	if !task.InsertedAt.IsZero() {
 		timeParts = append(timeParts, fmt.Sprintf("Created %s", task.InsertedAt.Format("2006-01-02 15:04")))
 	}

@@ -3,6 +3,7 @@ package ui
 import (
 	"image/color"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -97,6 +98,16 @@ func (item *TaskRowItem) bindPlacement(task model.Task, placement taskPlacement)
 	parts = append(parts, string(task.Size))
 	if task.Assignee != "" {
 		parts = append(parts, FormatAssignee(task.Assignee))
+	}
+	if task.DueAt != nil {
+		if !task.Done && !task.DueAt.After(time.Now()) {
+			parts = append(parts, "⚠️ Overdue: "+task.DueAt.Local().Format("02 Jan 15:04"))
+		} else {
+			parts = append(parts, "📅 Due: "+task.DueAt.Local().Format("02 Jan 15:04"))
+		}
+	}
+	if task.Recurrence != nil {
+		parts = append(parts, "🔁 "+recurrenceToOption(task.Recurrence))
 	}
 
 	if task.Deprecated {
