@@ -158,6 +158,18 @@ func (c *Client) ListTasks(projectSlug string, filter model.TaskFilter) ([]model
 	if filter.Search != "" {
 		params.Set("search", filter.Search)
 	}
+	if filter.DueBefore != nil {
+		params.Set("due_before", filter.DueBefore.Format(time.RFC3339Nano))
+	}
+	if filter.DueAfter != nil {
+		params.Set("due_after", filter.DueAfter.Format(time.RFC3339Nano))
+	}
+	if filter.HasRecurrence != nil {
+		params.Set("has_recurrence", strconv.FormatBool(*filter.HasRecurrence))
+	}
+	if filter.RecurrenceID != nil && *filter.RecurrenceID != "" {
+		params.Set("recurrence_id", *filter.RecurrenceID)
+	}
 
 	u := fmt.Sprintf("%s/api/projects/%s/tasks?%s", c.baseURL, url.PathEscape(projectSlug), params.Encode())
 	resp, err := c.httpClient.Get(u)

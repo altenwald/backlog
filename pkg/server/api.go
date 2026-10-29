@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/altenwald/backlog/pkg/model"
 	"github.com/altenwald/backlog/pkg/store"
@@ -193,6 +194,27 @@ func (h *APIHandler) listTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	if aStr := q.Get("assignee"); aStr != "" {
 		filter.Assignee = &aStr
+	}
+	if dbStr := q.Get("due_before"); dbStr != "" {
+		if t, err := time.Parse(time.RFC3339Nano, dbStr); err == nil {
+			filter.DueBefore = &t
+		} else if t, err := time.Parse(time.RFC3339, dbStr); err == nil {
+			filter.DueBefore = &t
+		}
+	}
+	if daStr := q.Get("due_after"); daStr != "" {
+		if t, err := time.Parse(time.RFC3339Nano, daStr); err == nil {
+			filter.DueAfter = &t
+		} else if t, err := time.Parse(time.RFC3339, daStr); err == nil {
+			filter.DueAfter = &t
+		}
+	}
+	if hrStr := q.Get("has_recurrence"); hrStr != "" {
+		hr := strings.EqualFold(hrStr, "true") || hrStr == "1"
+		filter.HasRecurrence = &hr
+	}
+	if recID := q.Get("recurrence_id"); recID != "" {
+		filter.RecurrenceID = &recID
 	}
 
 	tasks, err := h.store.ListTasks(slug, filter)

@@ -69,13 +69,20 @@ Follow this standard protocol when interacting with Backlog:
      * A task is BLOCKED until all its dependency tasks are marked as completed ('done=true').
      * CRITICAL AGENT RULE: Never pick or start work on a task that is BLOCKED. Always resolve the blocking dependencies first.
 
-6. REPORTING:
+6. SCHEDULED AND RECURRING TASKS:
+   - Backlog supports scheduling ('due_at') and recurrence rules ('recurrence': daily, weekly, monthly, after_completion).
+   - Priority Escalation: When a task passes its scheduled due date, it becomes OVERDUE.
+   - Proactive Alerts: In tool responses ('list_tasks', 'get_top_priorities', 'get_summary'), Backlog injects a '🚨 PROACTIVE ALERT' banner if there are overdue tasks assigned to you or unassigned.
+   - Action Rule: Always prioritize overdue scheduled tasks before picking up new work.
+   - Auto-Regeneration: When you complete a recurring task, Backlog automatically schedules the next occurrence according to its recurrence rule.
+
+7. REPORTING:
    - Always inform the user when claiming a task, report implementation results, and report completion with the commit hash and resolution summary.`
 
 // BacklogDefaultUserInstructions is the default editable section appended to the core instructions.
 // Users can replace or extend this text from Settings to match their team's methodology.
 const BacklogDefaultUserInstructions = `
-7. DEVELOPMENT METHODOLOGY:
+8. DEVELOPMENT METHODOLOGY:
    - Strict TDD (Test-Driven Development):
      * Always develop following a strict TDD methodology: write or update tests FIRST to specify the expected behavior.
      * Implement the code changes to satisfy the tests.
@@ -95,6 +102,110 @@ func BuildInstructions(userInstructions string) string {
 // BacklogInstructions is kept for backwards compatibility (e.g. tests that reference it directly).
 // It returns the full instructions with the default user section.
 var BacklogInstructions = BuildInstructions("")
+
+func parseDueAt(s string) (*time.Time, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, nil
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+		"2006-01-02",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return &t, nil
+		}
+	}
+	return nil, fmt.Errorf("invalid due_at format: %q. Expected RFC3339 (e.g. '2026-10-30T09:00:00Z') or 'YYYY-MM-DD HH:MM'", s)
+}
+
+func parseRecurrence(raw any) (*model.RecurrenceRule, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	switch v := raw.(type) {
+	case string:
+		v = strings.TrimSpace(v)
+		if v == "" || v == "none" || v == "clear" {
+			return nil, nil
+		}
+		switch model.Cadence(strings.ToLower(v)) {
+		case model.CadenceDaily, model.CadenceWeekly, model.CadenceMonthly, model.CadenceYearly, model.CadenceAfterCompletion:
+			rule := &model.RecurrenceRule{Cadence: model.Cadence(strings.ToLower(v)), Interval: 1}
+			return rule, nil
+		}
+		var rule model.RecurrenceRule
+		if err := json.Unmarshal([]byte(v), &rule); err != nil {
+			return nil, fmt.Errorf("invalid recurrence JSON: %w", err)
+		}
+		if err := rule.Validate(); err != nil {
+			return nil, err
+		}
+		return &rule, nil
+	case map[string]any:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		var rule model.RecurrenceRule
+		if err := json.Unmarshal(b, &rule); err != nil {
+			return nil, fmt.Errorf("invalid recurrence object: %w", err)
+		}
+		if err := rule.Validate(); err != nil {
+			return nil, err
+		}
+		return &rule, nil
+	default:
+		return nil, fmt.Errorf("unsupported recurrence type %T", raw)
+	}
+}
+
+func overdueBanner(be Backend, project, forAssignee string) string {
+	now := time.Now()
+	doneVal := false
+	tasks, err := be.ListTasks(project, model.TaskFilter{
+		Done:      &doneVal,
+		DueBefore: &now,
+	})
+	if err != nil || len(tasks) == 0 {
+		return ""
+	}
+
+	reqAssignee := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(forAssignee, "@")))
+	var relevant []model.Task
+	for _, t := range tasks {
+		if t.DueAt == nil || t.DueAt.After(now) || t.Done || t.Deprecated {
+			continue
+		}
+		if reqAssignee == "" {
+			relevant = append(relevant, t)
+		} else {
+			taskAssignee := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(t.Assignee, "@")))
+			if taskAssignee == reqAssignee || taskAssignee == "" || taskAssignee == "unassigned" {
+				relevant = append(relevant, t)
+			}
+		}
+	}
+	if len(relevant) == 0 {
+		return ""
+	}
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("🚨 PROACTIVE ALERT: %d SCHEDULED TASK(S) OVERDUE IN '%s':\n", len(relevant), project))
+	for _, t := range relevant {
+		assigneeStr := ""
+		if t.Assignee != "" {
+			assigneeStr = fmt.Sprintf(" @%s", t.Assignee)
+		}
+		sb.WriteString(fmt.Sprintf("  • #%s [%s] [%s]%s: %s (Due: %s)\n",
+			t.ID, t.Size, t.Tier.ShortLabel(), assigneeStr, t.Title, t.DueAt.Format("2006-01-02 15:04 MST")))
+	}
+	sb.WriteString("CRITICAL: You must prioritize addressing these overdue scheduled tasks immediately.\n──────────────────────────────────────────────────\n")
+	return sb.String()
+}
 
 func NewMCPServer(st store.Backend) *server.MCPServer {
 	return NewMCPServerWithBackend(NewStoreBackend(st))
@@ -126,6 +237,46 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 					URI:      "backlog://workflow",
 					MIMEType: "text/markdown",
 					Text:     currentInst,
+				},
+			}, nil
+		},
+	)
+
+	// Resource: backlog://due-tasks
+	s.AddResource(
+		mcp.NewResource("backlog://due-tasks", "Overdue and Scheduled Tasks", mcp.WithMIMEType("application/json")),
+		func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+			projects, err := be.ListProjects()
+			if err != nil {
+				return nil, err
+			}
+			now := time.Now()
+			doneFalse := false
+			type DueTask struct {
+				ProjectSlug string `json:"project_slug"`
+				model.Task
+			}
+			var allDue []DueTask
+			for _, p := range projects {
+				tasks, err := be.ListTasks(p.Slug, model.TaskFilter{
+					Done:      &doneFalse,
+					DueBefore: &now,
+				})
+				if err != nil {
+					continue
+				}
+				for _, t := range tasks {
+					if t.DueAt != nil && !t.DueAt.After(now) && !t.Done && !t.Deprecated {
+						allDue = append(allDue, DueTask{ProjectSlug: p.Slug, Task: t})
+					}
+				}
+			}
+			data, _ := json.MarshalIndent(allDue, "", "  ")
+			return []mcp.ResourceContents{
+				mcp.TextResourceContents{
+					URI:      "backlog://due-tasks",
+					MIMEType: "application/json",
+					Text:     string(data),
 				},
 			}, nil
 		},
@@ -263,7 +414,7 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 	s.AddTool(
 		mcp.NewTool(
 			"list_tasks",
-			mcp.WithDescription("List tasks in a project with optional filters by Tier (1 to 5), parent task ID, Status (open/completed), Size, or search query."),
+			mcp.WithDescription("List tasks in a project with optional filters by Tier (1 to 5), parent task ID, Status (open/completed), Size, due date, recurrence, or search query."),
 			mcp.WithString("project", mcp.Description("Project slug (required)"), mcp.Required()),
 			mcp.WithNumber("tier", mcp.Description("Filter by priority Tier: 1=Blocker, 2=Important, 3=Visual debt, 4=Internal, 5=Future")),
 			mcp.WithString("parent_id", mcp.Description("Filter by parent task ID (optional; pass task ID to list subtasks)")),
@@ -273,6 +424,10 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 			mcp.WithBoolean("done", mcp.Description("Filter by status: true=completed, false=open")),
 			mcp.WithString("search", mcp.Description("Text search term")),
 			mcp.WithString("assignee", mcp.Description("Filter by assignee (e.g. 'claude', 'manuel', 'unassigned')")),
+			mcp.WithString("due_before", mcp.Description("Filter tasks due before timestamp (RFC3339 or 'YYYY-MM-DD HH:MM')")),
+			mcp.WithString("due_after", mcp.Description("Filter tasks due after timestamp (RFC3339 or 'YYYY-MM-DD HH:MM')")),
+			mcp.WithBoolean("overdue", mcp.Description("If true, only return uncompleted tasks whose scheduled due date has arrived")),
+			mcp.WithBoolean("has_recurrence", mcp.Description("Filter by recurrence: true=recurring tasks, false=one-off tasks")),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			project := strings.TrimSpace(req.GetString("project", ""))
@@ -303,12 +458,31 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 				if blockedVal, ok := rawArgs["blocked"].(bool); ok {
 					filter.Blocked = &blockedVal
 				}
+				if hrVal, ok := rawArgs["has_recurrence"].(bool); ok {
+					filter.HasRecurrence = &hrVal
+				}
+				if ovVal, ok := rawArgs["overdue"].(bool); ok && ovVal {
+					now := time.Now()
+					filter.DueBefore = &now
+					doneFalse := false
+					filter.Done = &doneFalse
+				}
 			}
 			if searchVal := req.GetString("search", ""); searchVal != "" {
 				filter.Search = searchVal
 			}
 			if assigneeVal := req.GetString("assignee", ""); assigneeVal != "" {
 				filter.Assignee = &assigneeVal
+			}
+			if dbStr := req.GetString("due_before", ""); dbStr != "" {
+				if t, err := parseDueAt(dbStr); err == nil {
+					filter.DueBefore = t
+				}
+			}
+			if daStr := req.GetString("due_after", ""); daStr != "" {
+				if t, err := parseDueAt(daStr); err == nil {
+					filter.DueAfter = t
+				}
 			}
 
 			tasks, err := be.ListTasks(project, filter)
@@ -317,7 +491,8 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 			}
 
 			data, _ := json.MarshalIndent(tasks, "", "  ")
-			return mcp.NewToolResultText(string(data)), nil
+			banner := overdueBanner(be, project, req.GetString("assignee", ""))
+			return mcp.NewToolResultText(banner + string(data)), nil
 		},
 	)
 
@@ -340,7 +515,8 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 			}
 
 			data, _ := json.MarshalIndent(sum, "", "  ")
-			return mcp.NewToolResultText(string(data)), nil
+			banner := overdueBanner(be, project, "")
+			return mcp.NewToolResultText(banner + string(data)), nil
 		},
 	)
 
@@ -369,7 +545,72 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 			}
 
 			data, _ := json.MarshalIndent(tasks, "", "  ")
-			return mcp.NewToolResultText(string(data)), nil
+			banner := overdueBanner(be, project, "")
+			return mcp.NewToolResultText(banner + string(data)), nil
+		},
+	)
+
+	// Tool: get_overdue_tasks
+	s.AddTool(
+		mcp.NewTool(
+			"get_overdue_tasks",
+			mcp.WithDescription("Get overdue scheduled tasks across all projects or for a specific project and assignee."),
+			mcp.WithString("project", mcp.Description("Project slug (optional; omit to query across all projects)")),
+			mcp.WithString("assignee", mcp.Description("Filter by assignee handle (e.g. 'claude', 'antigravity')")),
+		),
+		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			projArg := strings.TrimSpace(req.GetString("project", ""))
+			assigneeArg := strings.TrimSpace(req.GetString("assignee", ""))
+			reqAssignee := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(assigneeArg, "@")))
+
+			var projectSlugs []string
+			if projArg != "" {
+				projectSlugs = []string{projArg}
+			} else {
+				projects, err := be.ListProjects()
+				if err != nil {
+					return mcp.NewToolResultError(err.Error()), nil
+				}
+				for _, p := range projects {
+					projectSlugs = append(projectSlugs, p.Slug)
+				}
+			}
+
+			now := time.Now()
+			doneFalse := false
+			type DueTask struct {
+				ProjectSlug string `json:"project_slug"`
+				model.Task
+			}
+			var matched []DueTask
+			for _, slug := range projectSlugs {
+				tasks, err := be.ListTasks(slug, model.TaskFilter{
+					Done:      &doneFalse,
+					DueBefore: &now,
+				})
+				if err != nil {
+					continue
+				}
+				for _, t := range tasks {
+					if t.DueAt == nil || t.DueAt.After(now) || t.Done || t.Deprecated {
+						continue
+					}
+					if reqAssignee != "" {
+						taskAssignee := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(t.Assignee, "@")))
+						if taskAssignee != reqAssignee && taskAssignee != "" && taskAssignee != "unassigned" {
+							continue
+						}
+					}
+					matched = append(matched, DueTask{ProjectSlug: slug, Task: t})
+				}
+			}
+
+			data, _ := json.MarshalIndent(matched, "", "  ")
+			banner := ""
+			if projArg != "" {
+				banner = overdueBanner(be, projArg, assigneeArg)
+			}
+			return mcp.NewToolResultText(banner + string(data)), nil
 		},
 	)
 
@@ -387,6 +628,8 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 			mcp.WithNumber("tier", mcp.Description("Priority tier: 1 (Blocker) to 5 (Future). Default 3")),
 			mcp.WithString("resolution", mcp.Description("Summary of implementation details or resolution (optional)")),
 			mcp.WithString("assignee", mcp.Description("Assignee name/handle (e.g. 'claude', 'manuel')")),
+			mcp.WithString("due_at", mcp.Description("Scheduled due date/time (RFC3339 e.g. '2026-10-30T10:00:00Z' or 'YYYY-MM-DD HH:MM')")),
+			mcp.WithString("recurrence", mcp.Description("Recurrence rule JSON or shorthand cadence: 'daily', 'weekly', 'monthly', 'after_completion'")),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			project := strings.TrimSpace(req.GetString("project", ""))
@@ -431,6 +674,26 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 				tier = model.Tier(tierVal)
 			}
 
+			var dueAt *time.Time
+			if dStr := req.GetString("due_at", ""); dStr != "" {
+				t, err := parseDueAt(dStr)
+				if err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("invalid due_at: %v", err)), nil
+				}
+				dueAt = t
+			}
+
+			var rec *model.RecurrenceRule
+			if rawArgs := req.GetArguments(); rawArgs != nil {
+				if rArg, exists := rawArgs["recurrence"]; exists && rArg != nil {
+					r, err := parseRecurrence(rArg)
+					if err != nil {
+						return mcp.NewToolResultError(fmt.Sprintf("invalid recurrence: %v", err)), nil
+					}
+					rec = r
+				}
+			}
+
 			task, err := be.AddTask(project, model.Task{
 				Title:       title,
 				Description: desc,
@@ -440,6 +703,8 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 				Tier:        tier,
 				Resolution:  resolution,
 				Assignee:    assignee,
+				DueAt:       dueAt,
+				Recurrence:  rec,
 			})
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
@@ -576,6 +841,10 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 			mcp.WithNumber("tier", mcp.Description("New Tier (1..5)")),
 			mcp.WithString("resolution", mcp.Description("New resolution / implementation details summary")),
 			mcp.WithString("assignee", mcp.Description("New assignee handle (or empty to unassign)")),
+			mcp.WithString("due_at", mcp.Description("New scheduled due date/time (RFC3339 or 'YYYY-MM-DD HH:MM')")),
+			mcp.WithBoolean("clear_due_at", mcp.Description("If true, removes the due date")),
+			mcp.WithString("recurrence", mcp.Description("New recurrence rule JSON or cadence string (e.g. 'daily', 'weekly', 'none')")),
+			mcp.WithBoolean("clear_recurrence", mcp.Description("If true, removes recurrence rule")),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			taskID := req.GetString("task_id", "")
@@ -648,6 +917,32 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 			}
 			if assignVal := req.GetString("assignee", ""); assignVal != "" {
 				update.Assignee = assignVal
+			}
+			if rawArgs := req.GetArguments(); rawArgs != nil {
+				if cda, ok := rawArgs["clear_due_at"].(bool); ok && cda {
+					update.ClearDueAt = true
+				}
+				if cr, ok := rawArgs["clear_recurrence"].(bool); ok && cr {
+					update.ClearRecurrence = true
+				}
+				if rArg, exists := rawArgs["recurrence"]; exists && rArg != nil {
+					if str, ok := rArg.(string); ok && (str == "none" || str == "clear") {
+						update.ClearRecurrence = true
+					} else {
+						r, err := parseRecurrence(rArg)
+						if err != nil {
+							return mcp.NewToolResultError(fmt.Sprintf("invalid recurrence: %v", err)), nil
+						}
+						update.Recurrence = r
+					}
+				}
+			}
+			if dStr := req.GetString("due_at", ""); dStr != "" {
+				t, err := parseDueAt(dStr)
+				if err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("invalid due_at: %v", err)), nil
+				}
+				update.DueAt = t
 			}
 
 			task, err := be.UpdateTask(project, update)

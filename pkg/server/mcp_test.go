@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altenwald/backlog/pkg/client"
 	"github.com/altenwald/backlog/pkg/model"
@@ -550,5 +551,132 @@ func TestMCPUpdateTaskPartialFields(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestMCPScheduledAndRecurringTasks(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateProject("schedproj", "Scheduled Project", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewMCPServer(st)
+
+	call := func(id int, tool string, args string) string {
+		msg := []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"%s","arguments":%s}}`, id, tool, args))
+		resp := srv.HandleMessage(context.Background(), msg)
+		data, err := json.Marshal(resp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	// 1. Add scheduled recurring task via MCP
+	pastDue := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339)
+	addArgs := fmt.Sprintf(`{"project":"schedproj","title":"Overdue Recurring Task","tier":1,"size":"S","assignee":"claude","due_at":"%s","recurrence":"daily"}`, pastDue)
+	out := call(1, "add_task", addArgs)
+	if !strings.Contains(out, "Task created in 'schedproj'") {
+		t.Fatalf("add_task failed: %s", out)
+	}
+
+	// Verify task stored
+	tasks, err := st.ListTasks("schedproj", model.TaskFilter{})
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("expected 1 task, got %v (err: %v)", tasks, err)
+	}
+	task1 := tasks[0]
+	if task1.DueAt == nil || task1.Recurrence == nil {
+		t.Fatalf("expected DueAt and Recurrence to be populated, got %+v", task1)
+	}
+	if task1.Recurrence.Cadence != model.CadenceDaily {
+		t.Fatalf("expected daily cadence, got %v", task1.Recurrence.Cadence)
+	}
+
+	// 2. Call list_tasks and check for proactive alert banner
+	listOut := call(2, "list_tasks", `{"project":"schedproj"}`)
+	if !strings.Contains(listOut, "🚨 PROACTIVE ALERT") || !strings.Contains(listOut, "Overdue Recurring Task") {
+		t.Fatalf("expected proactive alert banner in list_tasks, got: %s", listOut)
+	}
+
+	// 3. Call get_summary and check for proactive alert banner
+	summaryOut := call(3, "get_summary", `{"project":"schedproj"}`)
+	if !strings.Contains(summaryOut, "🚨 PROACTIVE ALERT") {
+		t.Fatalf("expected proactive alert banner in get_summary, got: %s", summaryOut)
+	}
+
+	// 4. Call get_top_priorities and check for proactive alert banner
+	prioritiesOut := call(4, "get_top_priorities", `{"project":"schedproj"}`)
+	if !strings.Contains(prioritiesOut, "🚨 PROACTIVE ALERT") {
+		t.Fatalf("expected proactive alert banner in get_top_priorities, got: %s", prioritiesOut)
+	}
+
+	// 5. Call get_overdue_tasks tool
+	overdueOut := call(5, "get_overdue_tasks", `{"project":"schedproj"}`)
+	if !strings.Contains(overdueOut, "Overdue Recurring Task") {
+		t.Fatalf("expected overdue task in get_overdue_tasks, got: %s", overdueOut)
+	}
+
+	// 6. Test backlog://due-tasks resource
+	resMsg := []byte(`{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"backlog://due-tasks"}}`)
+	resResp := srv.HandleMessage(context.Background(), resMsg)
+	resData, err := json.Marshal(resResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(resData), "Overdue Recurring Task") {
+		t.Fatalf("expected overdue task in backlog://due-tasks resource, got: %s", string(resData))
+	}
+
+	// 7. Update task via MCP (update due_at and clear recurrence)
+	futureDue := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	updArgs := fmt.Sprintf(`{"project":"schedproj","task_id":"%s","due_at":"%s","clear_recurrence":true}`, task1.ID, futureDue)
+	updOut := call(7, "update_task", updArgs)
+	if !strings.Contains(updOut, "updated in 'schedproj'") {
+		t.Fatalf("update_task failed: %s", updOut)
+	}
+
+	tasksAfterUpd, err := st.ListTasks("schedproj", model.TaskFilter{})
+	if err != nil || len(tasksAfterUpd) == 0 {
+		t.Fatalf("failed to list tasks: %v", err)
+	}
+	var updatedTask *model.Task
+	for i := range tasksAfterUpd {
+		if tasksAfterUpd[i].ID == task1.ID {
+			updatedTask = &tasksAfterUpd[i]
+		}
+	}
+	if updatedTask == nil {
+		t.Fatalf("task %s not found", task1.ID)
+	}
+	if updatedTask.Recurrence != nil {
+		t.Fatalf("expected recurrence to be cleared, got %+v", updatedTask.Recurrence)
+	}
+
+	// After updating to future, list_tasks should NO LONGER have overdue alert banner
+	listOut2 := call(8, "list_tasks", `{"project":"schedproj"}`)
+	if strings.Contains(listOut2, "🚨 PROACTIVE ALERT") {
+		t.Fatalf("did not expect proactive alert banner after moving due date to future: %s", listOut2)
+	}
+
+	// 8. Test complete_task on a recurring task
+	// First re-enable recurrence on task1
+	updArgs2 := fmt.Sprintf(`{"project":"schedproj","task_id":"%s","recurrence":"daily"}`, task1.ID)
+	call(9, "update_task", updArgs2)
+
+	// Complete it
+	compOut := call(10, "complete_task", fmt.Sprintf(`{"project":"schedproj","task_id":"%s","done":true,"resolution":"Commit: def456"}`, task1.ID))
+	if !strings.Contains(compOut, "completed in 'schedproj'") {
+		t.Fatalf("complete_task failed: %s", compOut)
+	}
+
+	// Check store has 2 tasks now: old completed one, and newly spawned occurrence
+	allTasks, err := st.ListTasks("schedproj", model.TaskFilter{})
+	if err != nil || len(allTasks) != 2 {
+		t.Fatalf("expected 2 tasks after recurring completion, got %d (err: %v)", len(allTasks), err)
 	}
 }
