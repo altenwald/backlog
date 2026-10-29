@@ -87,9 +87,12 @@ type Task struct {
 	Tier         Tier       `json:"tier"`
 	Done         bool       `json:"done"`
 	Deprecated   bool       `json:"deprecated,omitempty"`
-	Assignee     string     `json:"assignee,omitempty"`   // e.g. "claude", "antigravity", "manuel"
-	Resolution   string     `json:"resolution,omitempty"` // Summary of implementation details and resolution
-	InsertedAt   time.Time  `json:"inserted_at"`
+	Assignee     string          `json:"assignee,omitempty"`   // e.g. "claude", "antigravity", "manuel"
+	Resolution   string          `json:"resolution,omitempty"` // Summary of implementation details and resolution
+	DueAt        *time.Time      `json:"due_at,omitempty"`
+	Recurrence   *RecurrenceRule `json:"recurrence,omitempty"`
+	RecurrenceID string          `json:"recurrence_id,omitempty"`
+	InsertedAt   time.Time       `json:"inserted_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 	TerminatedAt *time.Time `json:"terminated_at,omitempty"`
 }
@@ -107,8 +110,12 @@ type TaskUpdate struct {
 	DependsOn         []string   `json:"depends_on,omitzero"`
 	Size              Size       `json:"size,omitempty"`
 	Tier              Tier       `json:"tier,omitempty"`
-	Resolution        string     `json:"resolution,omitempty"`
-	Assignee          string     `json:"assignee,omitempty"`
+	Resolution        string          `json:"resolution,omitempty"`
+	Assignee          string          `json:"assignee,omitempty"`
+	DueAt             *time.Time      `json:"due_at,omitempty"`
+	ClearDueAt        bool            `json:"clear_due_at,omitempty"`
+	Recurrence        *RecurrenceRule `json:"recurrence,omitempty"`
+	ClearRecurrence   bool            `json:"clear_recurrence,omitempty"`
 }
 
 // IsBlocked returns true if any dependency task is not completed.
@@ -198,8 +205,12 @@ type TaskFilter struct {
 	Size       *Size   `json:"size,omitempty"`
 	Done       *bool   `json:"done,omitempty"`
 	Deprecated *bool   `json:"deprecated,omitempty"`
-	Assignee   *string `json:"assignee,omitempty"`
-	Search     string  `json:"search,omitempty"`
+	Assignee      *string    `json:"assignee,omitempty"`
+	Search        string     `json:"search,omitempty"`
+	DueBefore     *time.Time `json:"due_before,omitempty"`
+	DueAfter      *time.Time `json:"due_after,omitempty"`
+	HasRecurrence *bool      `json:"has_recurrence,omitempty"`
+	RecurrenceID  *string    `json:"recurrence_id,omitempty"`
 }
 
 type Summary struct {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -327,16 +328,17 @@ func (s *projectDB) DeleteProject(slug string) error {
 }
 
 const taskColumns = `id, parent_id, title, description, size, tier, done, deprecated,
-	assignee, resolution, inserted_at, updated_at, terminated_at`
+	assignee, resolution, inserted_at, updated_at, terminated_at, due_at, recurrence, recurrence_id`
 
 func scanTask(row interface{ Scan(...any) error }) (model.Task, error) {
 	var t model.Task
-	var parent, terminated sql.NullString
+	var parent, terminated, dueAt, recurrence, recurrenceID sql.NullString
 	var inserted, updated, size string
 	var tier int
 	var done, deprecated int
 	if err := row.Scan(&t.ID, &parent, &t.Title, &t.Description, &size, &tier, &done, &deprecated,
-		&t.Assignee, &t.Resolution, &inserted, &updated, &terminated); err != nil {
+		&t.Assignee, &t.Resolution, &inserted, &updated, &terminated,
+		&dueAt, &recurrence, &recurrenceID); err != nil {
 		return t, err
 	}
 	t.ParentID = parent.String
@@ -350,6 +352,17 @@ func scanTask(row interface{ Scan(...any) error }) (model.Task, error) {
 		ts := parseTime(terminated.String)
 		t.TerminatedAt = &ts
 	}
+	if dueAt.Valid && dueAt.String != "" {
+		ts := parseTime(dueAt.String)
+		t.DueAt = &ts
+	}
+	if recurrence.Valid && recurrence.String != "" {
+		var r model.RecurrenceRule
+		if err := json.Unmarshal([]byte(recurrence.String), &r); err == nil {
+			t.Recurrence = &r
+		}
+	}
+	t.RecurrenceID = recurrenceID.String
 	return t, nil
 }
 
@@ -436,16 +449,26 @@ func taskExists(q querier, slug, id string) bool {
 }
 
 func insertTask(q querier, slug string, t model.Task) error {
-	var terminated any
+	var terminated, dueAt, recurrence any
 	if t.TerminatedAt != nil {
 		terminated = formatTime(*t.TerminatedAt)
 	}
+	if t.DueAt != nil {
+		dueAt = formatTime(*t.DueAt)
+	}
+	if t.Recurrence != nil {
+		if b, err := json.Marshal(t.Recurrence); err == nil {
+			recurrence = string(b)
+		}
+	}
 	_, err := q.Exec(`INSERT INTO tasks(project_slug, id, parent_id, title, description, size, tier, done,
-		deprecated, assignee, resolution, inserted_at, updated_at, terminated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		deprecated, assignee, resolution, inserted_at, updated_at, terminated_at,
+		due_at, recurrence, recurrence_id)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		slug, t.ID, nullString(t.ParentID), t.Title, t.Description, string(t.Size), int(t.Tier),
 		boolInt(t.Done), boolInt(t.Deprecated), t.Assignee, t.Resolution,
-		formatTime(t.InsertedAt), formatTime(t.UpdatedAt), terminated)
+		formatTime(t.InsertedAt), formatTime(t.UpdatedAt), terminated,
+		dueAt, recurrence, nullString(t.RecurrenceID))
 	if err != nil {
 		return err
 	}
@@ -453,16 +476,26 @@ func insertTask(q querier, slug string, t model.Task) error {
 }
 
 func updateTaskRow(q querier, slug string, t model.Task) error {
-	var terminated any
+	var terminated, dueAt, recurrence any
 	if t.TerminatedAt != nil {
 		terminated = formatTime(*t.TerminatedAt)
 	}
+	if t.DueAt != nil {
+		dueAt = formatTime(*t.DueAt)
+	}
+	if t.Recurrence != nil {
+		if b, err := json.Marshal(t.Recurrence); err == nil {
+			recurrence = string(b)
+		}
+	}
 	_, err := q.Exec(`UPDATE tasks SET parent_id = ?, title = ?, description = ?, size = ?, tier = ?,
-		done = ?, deprecated = ?, assignee = ?, resolution = ?, updated_at = ?, terminated_at = ?
+		done = ?, deprecated = ?, assignee = ?, resolution = ?, updated_at = ?, terminated_at = ?,
+		due_at = ?, recurrence = ?, recurrence_id = ?
 		WHERE project_slug = ? AND id = ?`,
 		nullString(t.ParentID), t.Title, t.Description, string(t.Size), int(t.Tier),
 		boolInt(t.Done), boolInt(t.Deprecated), t.Assignee, t.Resolution,
-		formatTime(t.UpdatedAt), terminated, slug, t.ID)
+		formatTime(t.UpdatedAt), terminated,
+		dueAt, recurrence, nullString(t.RecurrenceID), slug, t.ID)
 	return err
 }
 
@@ -520,6 +553,25 @@ func (s *projectDB) ListTasks(projectSlug string, filter model.TaskFilter) ([]mo
 	if filter.Deprecated != nil {
 		conds = append(conds, `t.deprecated = ?`)
 		args = append(args, boolInt(*filter.Deprecated))
+	}
+	if filter.DueBefore != nil {
+		conds = append(conds, `t.due_at IS NOT NULL AND t.due_at <= ?`)
+		args = append(args, formatTime(*filter.DueBefore))
+	}
+	if filter.DueAfter != nil {
+		conds = append(conds, `t.due_at IS NOT NULL AND t.due_at >= ?`)
+		args = append(args, formatTime(*filter.DueAfter))
+	}
+	if filter.HasRecurrence != nil {
+		if *filter.HasRecurrence {
+			conds = append(conds, `(t.recurrence IS NOT NULL AND t.recurrence != '')`)
+		} else {
+			conds = append(conds, `(t.recurrence IS NULL OR t.recurrence = '')`)
+		}
+	}
+	if filter.RecurrenceID != nil && *filter.RecurrenceID != "" {
+		conds = append(conds, `t.recurrence_id = ?`)
+		args = append(args, *filter.RecurrenceID)
 	}
 
 	tasks, err := loadTasks(s.db, projectSlug, strings.Join(conds, ` AND `), args)
@@ -699,6 +751,17 @@ func (s *projectDB) AddTask(projectSlug string, task model.Task) (*model.Task, e
 		now := time.Now()
 		task.InsertedAt = now
 		task.UpdatedAt = now
+		if task.Recurrence != nil {
+			if err := task.Recurrence.Validate(); err != nil {
+				return err
+			}
+			if task.RecurrenceID == "" {
+				task.RecurrenceID = model.GenerateRecurrenceID()
+			}
+			if task.DueAt == nil {
+				task.DueAt = &task.InsertedAt
+			}
+		}
 
 		// IDs are never reused, even after the highest task is deleted.
 		if task.ID == "" {
@@ -769,8 +832,72 @@ func (s *projectDB) mutateTask(projectSlug, taskID string, fn func(tx *sql.Tx, s
 	return projectSlug, &result, nil
 }
 
+func (s *projectDB) spawnNextRecurring(tx *sql.Tx, slug string, t *model.Task, now time.Time) (*model.Task, error) {
+	if !t.Done || t.Recurrence == nil {
+		return nil, nil
+	}
+
+	base := t.InsertedAt
+	if t.DueAt != nil {
+		base = *t.DueAt
+	}
+
+	nextDue, ok := t.Recurrence.NextDue(base, now)
+	if !ok {
+		return nil, nil
+	}
+
+	nextRule := *t.Recurrence
+	nextRule.Count++
+
+	recurrenceID := t.RecurrenceID
+	if recurrenceID == "" {
+		recurrenceID = model.GenerateRecurrenceID()
+		t.RecurrenceID = recurrenceID
+		if err := updateTaskRow(tx, slug, *t); err != nil {
+			return nil, err
+		}
+	}
+
+	var nextID int
+	if err := tx.QueryRow(`SELECT next_task_id FROM projects WHERE slug = ?`, slug).Scan(&nextID); err != nil {
+		return nil, err
+	}
+	for taskExists(tx, slug, strconv.Itoa(nextID)) {
+		nextID++
+	}
+
+	nextTask := model.Task{
+		ID:           strconv.Itoa(nextID),
+		ParentID:     t.ParentID,
+		DependsOn:    t.DependsOn,
+		Title:        t.Title,
+		Description:  t.Description,
+		Size:         t.Size,
+		Tier:         t.Tier,
+		Assignee:     t.Assignee,
+		DueAt:        &nextDue,
+		Recurrence:   &nextRule,
+		RecurrenceID: recurrenceID,
+		InsertedAt:   now,
+		UpdatedAt:    now,
+	}
+
+	if err := insertTask(tx, slug, nextTask); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`UPDATE projects SET next_task_id = ?, updated_at = ? WHERE slug = ?`,
+		nextID+1, formatTime(now), slug); err != nil {
+		return nil, err
+	}
+
+	return &nextTask, nil
+}
+
 func (s *projectDB) CompleteTask(projectSlug string, taskID string, done bool, resolution ...string) (*model.Task, error) {
-	slug, task, err := s.mutateTask(projectSlug, taskID, func(_ *sql.Tx, _ string, t *model.Task) error {
+	var spawned *model.Task
+	slug, task, err := s.mutateTask(projectSlug, taskID, func(tx *sql.Tx, slug string, t *model.Task) error {
+		wasDone := t.Done
 		t.Done = done
 		now := time.Now()
 		t.UpdatedAt = now
@@ -778,6 +905,13 @@ func (s *projectDB) CompleteTask(projectSlug string, taskID string, done bool, r
 			t.TerminatedAt = &now
 			if len(resolution) > 0 && resolution[0] != "" {
 				t.Resolution = resolution[0]
+			}
+			if !wasDone {
+				var err error
+				spawned, err = s.spawnNextRecurring(tx, slug, t, now)
+				if err != nil {
+					return err
+				}
 			}
 		} else {
 			t.TerminatedAt = nil
@@ -794,19 +928,35 @@ func (s *projectDB) CompleteTask(projectSlug string, taskID string, done bool, r
 		ProjectSlug: slug,
 		TaskID:      taskID,
 	})
+	if spawned != nil {
+		go s.notify(Event{
+			Type:        EventTaskCreated,
+			ProjectSlug: slug,
+			TaskID:      spawned.ID,
+		})
+	}
 	return task, nil
 }
 
 func (s *projectDB) UpdateTask(projectSlug string, upd model.TaskUpdate) (*model.Task, error) {
+	var spawned *model.Task
 	slug, task, err := s.mutateTask(projectSlug, upd.ID, func(tx *sql.Tx, slug string, t *model.Task) error {
 		if upd.ExpectedUpdatedAt != nil && !t.UpdatedAt.Equal(*upd.ExpectedUpdatedAt) {
 			return ErrStale
 		}
 		if upd.Done != nil {
+			wasDone := t.Done
 			t.Done = *upd.Done
 			if t.Done {
 				now := time.Now()
 				t.TerminatedAt = &now
+				if !wasDone {
+					var err error
+					spawned, err = s.spawnNextRecurring(tx, slug, t, now)
+					if err != nil {
+						return err
+					}
+				}
 			} else {
 				t.TerminatedAt = nil
 			}
@@ -898,6 +1048,29 @@ func (s *projectDB) UpdateTask(projectSlug string, upd model.TaskUpdate) (*model
 		if upd.Assignee != "" {
 			t.Assignee = upd.Assignee
 		}
+
+		if upd.ClearDueAt {
+			t.DueAt = nil
+		} else if upd.DueAt != nil {
+			t.DueAt = upd.DueAt
+		}
+
+		if upd.ClearRecurrence {
+			t.Recurrence = nil
+			t.RecurrenceID = ""
+		} else if upd.Recurrence != nil {
+			if err := upd.Recurrence.Validate(); err != nil {
+				return err
+			}
+			t.Recurrence = upd.Recurrence
+			if t.RecurrenceID == "" {
+				t.RecurrenceID = model.GenerateRecurrenceID()
+			}
+			if t.DueAt == nil {
+				t.DueAt = &t.UpdatedAt
+			}
+		}
+
 		t.UpdatedAt = time.Now()
 		return nil
 	})
@@ -910,6 +1083,13 @@ func (s *projectDB) UpdateTask(projectSlug string, upd model.TaskUpdate) (*model
 		ProjectSlug: slug,
 		TaskID:      upd.ID,
 	})
+	if spawned != nil {
+		go s.notify(Event{
+			Type:        EventTaskCreated,
+			ProjectSlug: slug,
+			TaskID:      spawned.ID,
+		})
+	}
 	return task, nil
 }
 

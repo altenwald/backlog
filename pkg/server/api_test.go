@@ -36,8 +36,11 @@ func TestAPIHandlerFullEndpoints(t *testing.T) {
 
 	// 1. GET /health
 	resp, err := client.Get(ts.URL + "/health")
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /health failed: %v, status %d", err, resp.StatusCode)
+	if err != nil {
+		t.Fatalf("GET /health failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /health status %d", resp.StatusCode)
 	}
 
 	// 2. POST /api/projects

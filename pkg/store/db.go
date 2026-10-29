@@ -97,6 +97,15 @@ CREATE INDEX spec_links_to ON spec_links(project_slug, to_id);
 	},
 	{sql: `ALTER TABLE projects ADD COLUMN open INTEGER NOT NULL DEFAULT 0;`},
 	{sql: `CREATE TABLE remote_receipts (request_id TEXT PRIMARY KEY, applied_at TEXT NOT NULL);`},
+	{
+		sql: `
+ALTER TABLE tasks ADD COLUMN due_at TEXT;
+ALTER TABLE tasks ADD COLUMN recurrence TEXT;
+ALTER TABLE tasks ADD COLUMN recurrence_id TEXT;
+CREATE INDEX tasks_due ON tasks(project_slug, done, due_at);
+CREATE INDEX tasks_recurrence ON tasks(project_slug, recurrence_id);
+`,
+	},
 }
 
 func openDB(path string) (*sql.DB, error) {
