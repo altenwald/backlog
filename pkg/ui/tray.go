@@ -15,6 +15,8 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/systray"
+	"github.com/altenwald/backlog/pkg/notify"
+	"github.com/altenwald/backlog/pkg/scheduler"
 	"github.com/altenwald/backlog/pkg/store"
 	"github.com/altenwald/backlog/pkg/trayquota"
 	"github.com/altenwald/backlog/pkg/usage"
@@ -28,6 +30,7 @@ type TrayManager struct {
 	iconRes    fyne.Resource
 	onAddClick func()
 	usage      *usage.Monitor
+	scheduler  *scheduler.Scheduler
 }
 
 func NewTrayManager(app fyne.App, window fyne.Window, st store.Backend, onAddClick func()) *TrayManager {
@@ -45,6 +48,13 @@ func NewTrayManager(app fyne.App, window fyne.Window, st store.Backend, onAddCli
 		onAddClick: onAddClick,
 		usage:      usage.NewMonitor(configuredUsageProviders(app.Preferences())...),
 	}
+	tm.scheduler = scheduler.New(st, notify.New(),
+		scheduler.WithOnOverdueChange(func(_ []scheduler.OverdueTask) {
+			fyne.Do(func() {
+				tm.Refresh()
+			})
+		}),
+	)
 
 	if desk, ok := app.(desktop.App); ok {
 		desk.SetSystemTrayIcon(tm.iconRes)
@@ -58,6 +68,7 @@ func NewTrayManager(app fyne.App, window fyne.Window, st store.Backend, onAddCli
 					}
 				})
 			})
+			go tm.scheduler.Start(ctx)
 		})
 		app.Lifecycle().SetOnStopped(cancel)
 	}
@@ -86,6 +97,16 @@ func (tm *TrayManager) Refresh() {
 	activeSlug := tm.store.GetActiveProjectSlug()
 	systray.SetTemplateIcon(tm.iconBytes, tm.iconBytes)
 
+	var overdue []scheduler.OverdueTask
+	if tm.scheduler != nil {
+		overdue = tm.scheduler.OverdueTasks()
+	}
+
+	overdueSuffix := ""
+	if len(overdue) > 0 {
+		overdueSuffix = fmt.Sprintf(" ⚠️%d", len(overdue))
+	}
+
 	if activeSlug != "" {
 		if activeProject, err := tm.store.GetProject(activeSlug); err == nil && activeProject != nil {
 			summary, _ := tm.store.GetSummary(activeSlug)
@@ -95,12 +116,12 @@ func (tm *TrayManager) Refresh() {
 				openCount = summary.OpenTasks
 				totalCount = summary.TotalTasks
 			}
-			systray.SetTitle(fmt.Sprintf(" %s %d/%d", activeProject.Name, openCount, totalCount))
-			systray.SetTooltip(fmt.Sprintf("Backlog — [%s] %d/%d pending tasks", activeProject.Name, openCount, totalCount))
+			systray.SetTitle(fmt.Sprintf(" %s %d/%d%s", activeProject.Name, openCount, totalCount, overdueSuffix))
+			systray.SetTooltip(fmt.Sprintf("Backlog — [%s] %d/%d pending tasks%s", activeProject.Name, openCount, totalCount, overdueSuffix))
 		}
 	} else {
-		systray.SetTitle(" Backlog")
-		systray.SetTooltip("Backlog — Task & Priority Manager")
+		systray.SetTitle(fmt.Sprintf(" Backlog%s", overdueSuffix))
+		systray.SetTooltip(fmt.Sprintf("Backlog — Task & Priority Manager%s", overdueSuffix))
 	}
 
 	// Projects Submenu
@@ -150,12 +171,34 @@ func (tm *TrayManager) Refresh() {
 	})
 	quitItem.IsQuit = true
 
-	menuItems := []*fyne.MenuItem{
+	var menuItems []*fyne.MenuItem
+	if len(overdue) > 0 {
+		dueHeader := fyne.NewMenuItem(fmt.Sprintf("⚠️ Due Tasks (%d)", len(overdue)), nil)
+		dueHeader.Disabled = true
+		menuItems = append(menuItems, dueHeader)
+		for _, ot := range overdue {
+			otTask := ot.Task
+			otSlug := ot.ProjectSlug
+			label := fmt.Sprintf("  #%s: %s", otTask.ID, otTask.Title)
+			if ot.ProjectName != "" {
+				label = fmt.Sprintf("  [%s] #%s: %s", ot.ProjectName, otTask.ID, otTask.Title)
+			}
+			item := fyne.NewMenuItem(label, func() {
+				tm.window.Show()
+				tm.window.RequestFocus()
+				_ = tm.store.SetActiveProject(otSlug)
+			})
+			menuItems = append(menuItems, item)
+		}
+		menuItems = append(menuItems, fyne.NewMenuItemSeparator())
+	}
+
+	menuItems = append(menuItems,
 		openItem,
 		addItem,
 		projectsSubmenu,
 		fyne.NewMenuItemSeparator(),
-	}
+	)
 	for _, snapshot := range tm.usage.Snapshot() {
 		if !usageEnabled(tm.app.Preferences(), snapshot.Name) {
 			continue
