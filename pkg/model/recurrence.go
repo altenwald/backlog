@@ -27,7 +27,7 @@ const (
 
 type RecurrenceRule struct {
 	Cadence      Cadence        `json:"cadence"`                 // daily, weekly, monthly, yearly, after_completion
-	Interval     int            `json:"interval,omitempty"`     // Every N units (default 1)
+	Interval     int            `json:"interval,omitempty"`      // Every N units (default 1)
 	WeekdaysOnly bool           `json:"weekdays_only,omitempty"` // For daily: Monday-Friday only
 	DaysOfWeek   []time.Weekday `json:"days_of_week,omitempty"`  // For weekly: [time.Monday, ...]
 	MonthlyMode  MonthlyMode    `json:"monthly_mode,omitempty"`  // day_of_month, relative_weekday

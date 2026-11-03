@@ -21,3 +21,31 @@ func TestIsAI(t *testing.T) {
 		}
 	}
 }
+
+func TestClickHandler(t *testing.T) {
+	var clickedSlug, clickedTask string
+	notify.SetClickHandler(func(slug, taskID string) {
+		clickedSlug = slug
+		clickedTask = taskID
+	})
+
+	notify.TriggerClick("myproj", "42")
+	if clickedSlug != "myproj" || clickedTask != "42" {
+		t.Fatalf("expected myproj/42, got %s/%s", clickedSlug, clickedTask)
+	}
+
+	// Test pending click when handler is nil
+	notify.SetClickHandler(nil)
+	notify.TriggerClick("deferred", "99")
+	if clickedSlug == "deferred" {
+		t.Fatal("should not have triggered yet")
+	}
+
+	notify.SetClickHandler(func(slug, taskID string) {
+		clickedSlug = slug
+		clickedTask = taskID
+	})
+	if clickedSlug != "deferred" || clickedTask != "99" {
+		t.Fatalf("expected deferred/99, got %s/%s", clickedSlug, clickedTask)
+	}
+}

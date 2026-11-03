@@ -124,6 +124,11 @@ func (tm *TrayManager) Refresh() {
 		systray.SetTooltip(fmt.Sprintf("Backlog — Task & Priority Manager%s", overdueSuffix))
 	}
 
+	menu := tm.buildMenu(activeSlug, overdue)
+	desk.SetSystemTrayMenu(menu)
+}
+
+func (tm *TrayManager) buildMenu(activeSlug string, overdue []scheduler.OverdueTask) *fyne.Menu {
 	// Projects Submenu
 	projects := tm.store.ListProjects()
 	var projectMenuItems []*fyne.MenuItem
@@ -151,6 +156,25 @@ func (tm *TrayManager) Refresh() {
 	projectsSubmenu := fyne.NewMenuItem("Switch Project", nil)
 	projectsSubmenu.ChildMenu = fyne.NewMenu("Projects", projectMenuItems...)
 
+	var dueSubmenu *fyne.MenuItem
+	if len(overdue) > 0 {
+		var dueMenuItems []*fyne.MenuItem
+		for _, ot := range overdue {
+			otTask := ot.Task
+			otSlug := ot.ProjectSlug
+			label := fmt.Sprintf("#%s: %s", otTask.ID, otTask.Title)
+			if ot.ProjectName != "" {
+				label = fmt.Sprintf("[%s] #%s: %s", ot.ProjectName, otTask.ID, otTask.Title)
+			}
+			item := fyne.NewMenuItem(label, func() {
+				notify.TriggerClick(otSlug, otTask.ID)
+			})
+			dueMenuItems = append(dueMenuItems, item)
+		}
+		dueSubmenu = fyne.NewMenuItem(fmt.Sprintf("⚠️ Due Tasks (%d)", len(overdue)), nil)
+		dueSubmenu.ChildMenu = fyne.NewMenu("Due Tasks", dueMenuItems...)
+	}
+
 	// Actions
 	openItem := fyne.NewMenuItem("Open Backlog", func() {
 		tm.window.Show()
@@ -171,52 +195,36 @@ func (tm *TrayManager) Refresh() {
 	})
 	quitItem.IsQuit = true
 
-	var menuItems []*fyne.MenuItem
-	if len(overdue) > 0 {
-		dueHeader := fyne.NewMenuItem(fmt.Sprintf("⚠️ Due Tasks (%d)", len(overdue)), nil)
-		dueHeader.Disabled = true
-		menuItems = append(menuItems, dueHeader)
-		for _, ot := range overdue {
-			otTask := ot.Task
-			otSlug := ot.ProjectSlug
-			label := fmt.Sprintf("  #%s: %s", otTask.ID, otTask.Title)
-			if ot.ProjectName != "" {
-				label = fmt.Sprintf("  [%s] #%s: %s", ot.ProjectName, otTask.ID, otTask.Title)
-			}
-			item := fyne.NewMenuItem(label, func() {
-				tm.window.Show()
-				tm.window.RequestFocus()
-				_ = tm.store.SetActiveProject(otSlug)
-			})
-			menuItems = append(menuItems, item)
-		}
-		menuItems = append(menuItems, fyne.NewMenuItemSeparator())
-	}
-
-	menuItems = append(menuItems,
+	menuItems := []*fyne.MenuItem{
 		openItem,
 		addItem,
 		projectsSubmenu,
-		fyne.NewMenuItemSeparator(),
-	)
-	for _, snapshot := range tm.usage.Snapshot() {
-		if !usageEnabled(tm.app.Preferences(), snapshot.Name) {
-			continue
-		}
-		label := snapshot.Name
-		if !snapshot.FiveHour.Available && !snapshot.Weekly.Available {
-			label += " (no data)"
-		}
-		name := fyne.NewMenuItem(label, nil)
-		name.Disabled = true
-		menuItems = append(menuItems, name)
-		for i, window := range []usage.Window{snapshot.FiveHour, snapshot.Weekly} {
-			if !window.Available {
+	}
+	if dueSubmenu != nil {
+		menuItems = append(menuItems, dueSubmenu)
+	}
+	menuItems = append(menuItems, fyne.NewMenuItemSeparator())
+
+	if tm.usage != nil {
+		for _, snapshot := range tm.usage.Snapshot() {
+			if !usageEnabled(tm.app.Preferences(), snapshot.Name) {
 				continue
 			}
-			row := fyne.NewMenuItem(trayquota.Label(window.Remaining, window.Available, i == 1), nil)
-			row.Disabled = true
-			menuItems = append(menuItems, row)
+			label := snapshot.Name
+			if !snapshot.FiveHour.Available && !snapshot.Weekly.Available {
+				label += " (no data)"
+			}
+			name := fyne.NewMenuItem(label, nil)
+			name.Disabled = true
+			menuItems = append(menuItems, name)
+			for i, window := range []usage.Window{snapshot.FiveHour, snapshot.Weekly} {
+				if !window.Available {
+					continue
+				}
+				row := fyne.NewMenuItem(trayquota.Label(window.Remaining, window.Available, i == 1), nil)
+				row.Disabled = true
+				menuItems = append(menuItems, row)
+			}
 		}
 	}
 	if len(menuItems) > 4 {
@@ -224,8 +232,7 @@ func (tm *TrayManager) Refresh() {
 	}
 	menuItems = append(menuItems, quitItem)
 
-	menu := fyne.NewMenu("Backlog", menuItems...)
-	desk.SetSystemTrayMenu(menu)
+	return fyne.NewMenu("Backlog", menuItems...)
 }
 
 // createBacklogLineLogo generates a wireframe line-art icon:

@@ -60,7 +60,7 @@ type Scheduler struct {
 func New(st store.Backend, notif notify.Notifier, optFns ...Option) *Scheduler {
 	opts := Options{
 		PollInterval:    15 * time.Second,
-		RenotifyTimeout: 15 * time.Minute,
+		RenotifyTimeout: 24 * time.Hour,
 	}
 	for _, fn := range optFns {
 		fn(&opts)

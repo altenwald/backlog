@@ -9,6 +9,8 @@ import (
 	"github.com/altenwald/backlog/pkg/model"
 )
 
+func initPlatform() {}
+
 func (n *defaultNotifier) NotifyHuman(projectSlug, projectName string, task model.Task) error {
 	pName := projectName
 	if pName == "" {

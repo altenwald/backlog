@@ -177,6 +177,21 @@ func (fb *FilterBar) CurrentFilter() model.TaskFilter {
 	}
 }
 
+func (fb *FilterBar) Reset() {
+	fb.currentTier = nil
+	fb.currentSize = nil
+	doneFalse := false
+	fb.currentDone = &doneFalse
+	fb.currentDueBefore = nil
+	fb.currentSearch = ""
+	fb.searchEntry.SetText("")
+	fb.hideDoneCheck.SetChecked(true)
+	fb.overdueCheck.SetChecked(false)
+	fb.updateActiveButton(0)
+	fb.UpdateCounts(fb.lastSummary)
+	fb.emit()
+}
+
 func (fb *FilterBar) CanvasObject() fyne.CanvasObject {
 	return fb.container
 }
