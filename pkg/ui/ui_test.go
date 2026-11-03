@@ -286,4 +286,3 @@ func TestShowSettingsDialog(t *testing.T) {
 	// Calling a second time exercises the singleton focus branch
 	ui.ShowSettingsDialog(w, st)
 }
-

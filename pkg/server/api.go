@@ -32,6 +32,8 @@ func (h *APIHandler) RegisterRoutes(r chi.Router) {
 
 		r.Route("/projects/{slug}", func(r chi.Router) {
 			r.Get("/", h.getProject)
+			r.Put("/", h.updateProject)
+			r.Patch("/", h.updateProject)
 			r.Get("/summary", h.getSummary)
 			r.Get("/top", h.getTopPriorities)
 			r.Get("/tasks", h.listTasks)
@@ -116,6 +118,21 @@ func (h *APIHandler) getProject(w http.ResponseWriter, r *http.Request) {
 	p, err := h.store.GetProject(slug)
 	if err != nil {
 		errorResponse(w, http.StatusNotFound, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, p)
+}
+
+func (h *APIHandler) updateProject(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	var upd model.ProjectUpdate
+	if err := json.NewDecoder(r.Body).Decode(&upd); err != nil {
+		errorResponse(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	p, err := h.store.UpdateProject(slug, upd)
+	if err != nil {
+		errorResponse(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	jsonResponse(w, http.StatusOK, p)

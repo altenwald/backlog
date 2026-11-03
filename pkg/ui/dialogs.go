@@ -380,6 +380,48 @@ func ShowNewProjectDialog(parent fyne.Window, onSave func(slug, name, desc strin
 	d.Show()
 }
 
+func ShowEditProjectDialog(parent fyne.Window, project model.Project, onSave func(newSlug, name, desc string)) {
+	slugEntry := widget.NewEntry()
+	slugEntry.SetText(project.Slug)
+	slugEntry.SetPlaceHolder("unique slug (e.g. my-project, web-app)")
+
+	nameEntry := widget.NewEntry()
+	nameEntry.SetText(project.Name)
+	nameEntry.SetPlaceHolder("Display Name (e.g. My Project, Web App)")
+
+	descEntry := widget.NewMultiLineEntry()
+	descEntry.Wrapping = fyne.TextWrapWord
+	descEntry.TextStyle = fyne.TextStyle{Monospace: true}
+	descEntry.SetMinRowsVisible(4)
+	descEntry.SetText(project.Description)
+	descEntry.SetPlaceHolder("Project description...")
+
+	items := []*widget.FormItem{
+		widget.NewFormItem("Project ID (slug)", slugEntry),
+		widget.NewFormItem("Name", nameEntry),
+		widget.NewFormItem("Description", descEntry),
+	}
+
+	d := dialog.NewForm("Edit Project", "Save", "Cancel", items, func(confirmed bool) {
+		if !confirmed || strings.TrimSpace(slugEntry.Text) == "" {
+			return
+		}
+		slug := strings.ToLower(strings.TrimSpace(slugEntry.Text))
+		name := strings.TrimSpace(nameEntry.Text)
+		if name == "" {
+			name = strings.Title(slug)
+		}
+		desc := strings.TrimSpace(descEntry.Text)
+
+		if onSave != nil {
+			onSave(slug, name, desc)
+		}
+	}, parent)
+
+	d.Resize(fyne.NewSize(580, 420))
+	d.Show()
+}
+
 func ShowDeleteProjectDialog(parent fyne.Window, projectName, projectSlug string, onConfirm func()) {
 	displayName := projectName
 	if displayName == "" {

@@ -203,9 +203,28 @@ func TestOtherDialogs(t *testing.T) {
 		deletedProject = true
 	})
 
+	// Test ShowNewProjectDialog
+	newProj := false
+	ShowNewProjectDialog(w, func(slug, name, desc string) {
+		newProj = true
+	})
+
+	// Test ShowEditProjectDialog
+	editedProj := false
+	proj := model.Project{
+		Slug:        "my-proj",
+		Name:        "My Proj",
+		Description: "Proj desc",
+	}
+	ShowEditProjectDialog(w, proj, func(newSlug, name, desc string) {
+		editedProj = true
+	})
+
 	_ = savedTask
 	_ = editedTask
 	_ = deletedProject
+	_ = newProj
+	_ = editedProj
 }
 
 func findSpecLink(segs []widget.RichTextSegment, text string) *widget.HyperlinkSegment {

@@ -171,6 +171,22 @@ func (h *Hub) SetProjectOpen(slug string, open bool) error {
 	}
 	return h.Local.SetProjectOpen(slug, open)
 }
+func (h *Hub) UpdateProject(slug string, update model.ProjectUpdate) (*model.Project, error) {
+	if strings.Contains(slug, "::") {
+		return nil, errors.New("edit the project on its owning machine")
+	}
+	p, err := h.Local.UpdateProject(slug, update)
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	if h.active == slug && p.Slug != slug {
+		h.active = p.Slug
+	}
+	h.mu.Unlock()
+	return p, nil
+}
+
 func (h *Hub) DeleteProject(slug string) error {
 	if strings.Contains(slug, "::") {
 		return errors.New("delete the project on its owning machine")

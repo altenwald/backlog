@@ -144,6 +144,17 @@ func TestMCPServerTools(t *testing.T) {
 		t.Fatalf("expected created successfully, got %s", string(createRespBytes))
 	}
 
+	// 6b. Test update_project tool
+	updateProjMsg := []byte(`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"update_project","arguments":{"project":"newproj","name":"Updated MCP Project"}}}`)
+	updateProjResp := srv.HandleMessage(context.Background(), updateProjMsg)
+	updateProjRespBytes, err := json.Marshal(updateProjResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(updateProjRespBytes), "updated successfully") {
+		t.Fatalf("expected updated successfully, got %s", string(updateProjRespBytes))
+	}
+
 	// 7. Test add_task with parent_id and depends_on via MCP
 	addTaskMsg := []byte(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_task","arguments":{"project":"newproj","title":"MCP Root","tier":2,"size":"M"}}}`)
 	addResp := srv.HandleMessage(context.Background(), addTaskMsg)
@@ -260,6 +271,17 @@ func TestMCPServerWithClientBackend(t *testing.T) {
 	createRespBytes, _ := json.Marshal(createResp)
 	if !strings.Contains(string(createRespBytes), "created successfully") {
 		t.Fatalf("expected created successfully, got %s", string(createRespBytes))
+	}
+
+	// 6b. Test update_project tool
+	updateProjMsg := []byte(`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"update_project","arguments":{"project":"testhttp","name":"Updated HTTP Project"}}}`)
+	updateProjResp := srv.HandleMessage(context.Background(), updateProjMsg)
+	updateProjRespBytes, err := json.Marshal(updateProjResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(updateProjRespBytes), "updated successfully") {
+		t.Fatalf("expected updated successfully, got %s", string(updateProjRespBytes))
 	}
 
 	// Add task via MCP through clientBackend

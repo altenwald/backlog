@@ -388,6 +388,50 @@ func newMCPServerWithInstructions(be Backend, instructions string) *server.MCPSe
 		},
 	)
 
+	// Tool: update_project
+	s.AddTool(
+		mcp.NewTool(
+			"update_project",
+			mcp.WithDescription("Update an existing project's name, description, or slug identifier."),
+			mcp.WithString("project", mcp.Description("Current unique identifier slug of the project to update (e.g. 'my-app')"), mcp.Required()),
+			mcp.WithString("new_slug", mcp.Description("New unique identifier slug for the project (optional)")),
+			mcp.WithString("name", mcp.Description("New human-readable display name (optional)")),
+			mcp.WithString("description", mcp.Description("New project description or notes (optional)")),
+		),
+		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			slug := req.GetString("project", "")
+			if slug == "" {
+				slug = req.GetString("slug", "")
+			}
+			if slug == "" {
+				return mcp.NewToolResultError("parameter 'project' is required"), nil
+			}
+
+			var upd model.ProjectUpdate
+			if newSlug, ok := req.GetArguments()["new_slug"]; ok {
+				if s, ok := newSlug.(string); ok && s != "" {
+					upd.NewSlug = &s
+				}
+			}
+			if name, ok := req.GetArguments()["name"]; ok {
+				if s, ok := name.(string); ok {
+					upd.Name = &s
+				}
+			}
+			if desc, ok := req.GetArguments()["description"]; ok {
+				if s, ok := desc.(string); ok {
+					upd.Description = &s
+				}
+			}
+
+			p, err := be.UpdateProject(slug, upd)
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			return mcp.NewToolResultText(fmt.Sprintf("✔ Project '%s' (%s) updated successfully", p.Slug, p.Name)), nil
+		},
+	)
+
 	// Tool: delete_project
 	s.AddTool(
 		mcp.NewTool(

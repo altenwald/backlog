@@ -29,6 +29,7 @@ type Backend interface {
 	MoveSpecSection(slug, id string, position int) error
 	ListProjects() []*model.Project
 	CreateProject(slug, name, description string) (*model.Project, error)
+	UpdateProject(slug string, update model.ProjectUpdate) (*model.Project, error)
 	DeleteProject(slug string) error
 	GetActiveProjectSlug() string
 	SetActiveProject(slug string) error

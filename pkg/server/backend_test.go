@@ -43,6 +43,13 @@ func TestStoreBackend(t *testing.T) {
 		t.Fatalf("expected project backend-proj, got %+v", p)
 	}
 
+	// UpdateProject
+	renamedName := "Renamed Backend Proj"
+	updP, err := be.UpdateProject("backend-proj", model.ProjectUpdate{Name: &renamedName})
+	if err != nil || updP.Name != renamedName {
+		t.Fatalf("UpdateProject failed: %v", err)
+	}
+
 	// 4. AddTask & ListTasks
 	task, err := be.AddTask("backend-proj", model.Task{
 		Title: "Task 1",
@@ -172,6 +179,13 @@ func TestClientBackend(t *testing.T) {
 	p, err := be.GetProject("cb-proj")
 	if err != nil || p.Slug != "cb-proj" {
 		t.Fatalf("GetProject via clientBackend failed: %v / %+v", err, p)
+	}
+
+	// UpdateProject
+	newName := "Renamed CB Proj"
+	updCB, err := be.UpdateProject("cb-proj", model.ProjectUpdate{Name: &newName})
+	if err != nil || updCB.Name != newName {
+		t.Fatalf("UpdateProject via clientBackend failed: %v", err)
 	}
 
 	// AddTask to have data for subsequent operations

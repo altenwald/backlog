@@ -208,6 +208,73 @@ func (s *Store) installProject(p *model.Project, next int) (*model.Project, erro
 	s.Publish(Event{Type: EventProjectCreated, ProjectSlug: p.Slug})
 	return p, nil
 }
+func (s *Store) UpdateProject(slug string, upd model.ProjectUpdate) (*model.Project, error) {
+	if strings.TrimSpace(slug) == "" {
+		return nil, errors.New("project slug cannot be empty")
+	}
+	slug = strings.ToLower(strings.TrimSpace(slug))
+
+	targetSlug := slug
+	if upd.NewSlug != nil && strings.TrimSpace(*upd.NewSlug) != "" {
+		targetSlug = strings.ToLower(strings.TrimSpace(*upd.NewSlug))
+	} else if upd.Slug != nil && strings.TrimSpace(*upd.Slug) != "" {
+		targetSlug = strings.ToLower(strings.TrimSpace(*upd.Slug))
+	}
+
+	if targetSlug == "" || strings.Contains(targetSlug, "::") {
+		return nil, errors.New("project slug cannot be empty or contain ::")
+	}
+
+	// Verify old project exists in catalog
+	var rel string
+	if err := s.db.QueryRow(`SELECT path FROM project_files WHERE slug=?`, slug).Scan(&rel); err != nil {
+		return nil, fmt.Errorf("project %q not found: %w", slug, err)
+	}
+
+	// If slug changes, check catalog for conflict
+	if targetSlug != slug {
+		var exists int
+		if err := s.db.QueryRow(`SELECT 1 FROM project_files WHERE slug=?`, targetSlug).Scan(&exists); err == nil {
+			return nil, fmt.Errorf("project '%s' already exists", targetSlug)
+		}
+	}
+
+	d, err := s.openProject(slug)
+	if err != nil {
+		return nil, err
+	}
+	d.onEvent = nil // Suppress internal notify until catalog is updated
+	defer d.Close()
+
+	p, err := d.UpdateProject(slug, upd)
+	if err != nil {
+		return nil, err
+	}
+
+	if targetSlug != slug {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+
+		if _, err := tx.Exec(`UPDATE project_files SET slug=? WHERE slug=?`, targetSlug, slug); err != nil {
+			return nil, err
+		}
+		var active string
+		if err := tx.QueryRow(`SELECT value FROM settings WHERE key=?`, settingActiveProject).Scan(&active); err == nil && active == slug {
+			if _, err := tx.Exec(`UPDATE settings SET value=? WHERE key=?`, targetSlug, settingActiveProject); err != nil {
+				return nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+	}
+
+	s.Publish(Event{Type: EventProjectUpdated, ProjectSlug: p.Slug})
+	return p, nil
+}
 func (s *Store) DeleteProject(slug string) error {
 	if strings.TrimSpace(slug) == "" {
 		return errors.New("project slug cannot be empty")

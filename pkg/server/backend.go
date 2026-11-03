@@ -16,6 +16,7 @@ type ProjectSummaryItem struct {
 type Backend interface {
 	ListProjects() ([]ProjectSummaryItem, error)
 	CreateProject(slug, name, desc string) (*model.Project, error)
+	UpdateProject(slug string, upd model.ProjectUpdate) (*model.Project, error)
 	GetProject(slug string) (*model.Project, error)
 	GetSummary(slug string) (*model.Summary, error)
 	GetTopPriorities(slug string, limit int) ([]model.Task, error)
@@ -70,6 +71,10 @@ func (b *storeBackend) ListProjects() ([]ProjectSummaryItem, error) {
 
 func (b *storeBackend) CreateProject(slug, name, desc string) (*model.Project, error) {
 	return b.st.CreateProject(slug, name, desc)
+}
+
+func (b *storeBackend) UpdateProject(slug string, upd model.ProjectUpdate) (*model.Project, error) {
+	return b.st.UpdateProject(slug, upd)
 }
 
 func (b *storeBackend) GetProject(slug string) (*model.Project, error) {
@@ -189,6 +194,10 @@ func (b *clientBackend) ListProjects() ([]ProjectSummaryItem, error) {
 
 func (b *clientBackend) CreateProject(slug, name, desc string) (*model.Project, error) {
 	return b.c.CreateProject(slug, name, desc)
+}
+
+func (b *clientBackend) UpdateProject(slug string, upd model.ProjectUpdate) (*model.Project, error) {
+	return b.c.UpdateProject(slug, upd)
 }
 
 func (b *clientBackend) GetProject(slug string) (*model.Project, error) {

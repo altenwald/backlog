@@ -78,38 +78,38 @@ func (t Tier) ShortLabel() string {
 }
 
 type Task struct {
-	ID           string     `json:"id"`
-	ParentID     string     `json:"parent_id,omitempty"`  // ID of parent task if this is a subtask
-	DependsOn    []string   `json:"depends_on,omitempty"` // IDs of tasks this task depends on (blocked by)
-	Title        string     `json:"title"`
-	Description  string     `json:"description"`
-	Size         Size       `json:"size"`
-	Tier         Tier       `json:"tier"`
-	Done         bool       `json:"done"`
-	Deprecated   bool       `json:"deprecated,omitempty"`
+	ID           string          `json:"id"`
+	ParentID     string          `json:"parent_id,omitempty"`  // ID of parent task if this is a subtask
+	DependsOn    []string        `json:"depends_on,omitempty"` // IDs of tasks this task depends on (blocked by)
+	Title        string          `json:"title"`
+	Description  string          `json:"description"`
+	Size         Size            `json:"size"`
+	Tier         Tier            `json:"tier"`
+	Done         bool            `json:"done"`
+	Deprecated   bool            `json:"deprecated,omitempty"`
 	Assignee     string          `json:"assignee,omitempty"`   // e.g. "claude", "antigravity", "manuel"
 	Resolution   string          `json:"resolution,omitempty"` // Summary of implementation details and resolution
 	DueAt        *time.Time      `json:"due_at,omitempty"`
 	Recurrence   *RecurrenceRule `json:"recurrence,omitempty"`
 	RecurrenceID string          `json:"recurrence_id,omitempty"`
 	InsertedAt   time.Time       `json:"inserted_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	TerminatedAt *time.Time `json:"terminated_at,omitempty"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+	TerminatedAt *time.Time      `json:"terminated_at,omitempty"`
 }
 
 // TaskUpdate contains editable fields. A nil Description or DependsOn leaves
 // the stored value unchanged; an empty value explicitly clears it.
 type TaskUpdate struct {
-	ExpectedUpdatedAt *time.Time `json:"expected_updated_at,omitempty"`
-	Done              *bool      `json:"done,omitempty"`
-	Deprecated        *bool      `json:"deprecated,omitempty"`
-	ID                string     `json:"id"`
-	Title             string     `json:"title,omitempty"`
-	Description       *string    `json:"description,omitempty"`
-	ParentID          string     `json:"parent_id,omitempty"`
-	DependsOn         []string   `json:"depends_on,omitzero"`
-	Size              Size       `json:"size,omitempty"`
-	Tier              Tier       `json:"tier,omitempty"`
+	ExpectedUpdatedAt *time.Time      `json:"expected_updated_at,omitempty"`
+	Done              *bool           `json:"done,omitempty"`
+	Deprecated        *bool           `json:"deprecated,omitempty"`
+	ID                string          `json:"id"`
+	Title             string          `json:"title,omitempty"`
+	Description       *string         `json:"description,omitempty"`
+	ParentID          string          `json:"parent_id,omitempty"`
+	DependsOn         []string        `json:"depends_on,omitzero"`
+	Size              Size            `json:"size,omitempty"`
+	Tier              Tier            `json:"tier,omitempty"`
 	Resolution        string          `json:"resolution,omitempty"`
 	Assignee          string          `json:"assignee,omitempty"`
 	DueAt             *time.Time      `json:"due_at,omitempty"`
@@ -174,6 +174,13 @@ type Project struct {
 	UpdatedAt    time.Time     `json:"updated_at"`
 }
 
+type ProjectUpdate struct {
+	Slug        *string `json:"slug,omitempty"`
+	NewSlug     *string `json:"new_slug,omitempty"`
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+}
+
 func (p *Project) UnmarshalJSON(data []byte) error {
 	type Alias Project
 	aux := &struct {
@@ -198,13 +205,13 @@ func (p *Project) UnmarshalJSON(data []byte) error {
 }
 
 type TaskFilter struct {
-	Tier       *Tier   `json:"tier,omitempty"`
-	ParentID   *string `json:"parent_id,omitempty"`
-	DependsOn  *string `json:"depends_on,omitempty"`
-	Blocked    *bool   `json:"blocked,omitempty"`
-	Size       *Size   `json:"size,omitempty"`
-	Done       *bool   `json:"done,omitempty"`
-	Deprecated *bool   `json:"deprecated,omitempty"`
+	Tier          *Tier      `json:"tier,omitempty"`
+	ParentID      *string    `json:"parent_id,omitempty"`
+	DependsOn     *string    `json:"depends_on,omitempty"`
+	Blocked       *bool      `json:"blocked,omitempty"`
+	Size          *Size      `json:"size,omitempty"`
+	Done          *bool      `json:"done,omitempty"`
+	Deprecated    *bool      `json:"deprecated,omitempty"`
 	Assignee      *string    `json:"assignee,omitempty"`
 	Search        string     `json:"search,omitempty"`
 	DueBefore     *time.Time `json:"due_before,omitempty"`

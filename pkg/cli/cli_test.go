@@ -423,3 +423,58 @@ func TestCLISpecCommand(t *testing.T) {
 	}
 }
 
+func TestCLIProjectEdit(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "backlog-cli-edit-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	flagDataDir = tmpDir
+	flagAPIURL = "http://127.0.0.1:0"
+
+	st, err := store.NewStore(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.CreateProject("cli-edit", "CLI Edit Proj", "Initial desc")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Direct store edit name and description
+	editProjName = "Updated Name"
+	editProjDesc = "Updated Desc"
+	_ = projectEditCmd.Flags().Set("name", "Updated Name")
+	_ = projectEditCmd.Flags().Set("desc", "Updated Desc")
+	if err := projectEditCmd.RunE(projectEditCmd, []string{"cli-edit"}); err != nil {
+		t.Fatalf("projectEditCmd direct store failed: %v", err)
+	}
+
+	p, err := st.GetProject("cli-edit")
+	if err != nil || p.Name != "Updated Name" || p.Description != "Updated Desc" {
+		t.Fatalf("unexpected project after direct edit: %+v err=%v", p, err)
+	}
+
+	// 2. HTTP daemon edit slug
+	router := chi.NewRouter()
+	h := server.NewAPIHandler(st)
+	h.RegisterRoutes(router)
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	flagAPIURL = ts.URL
+	editProjSlug = "cli-edited-slug"
+	_ = projectEditCmd.Flags().Set("slug", "cli-edited-slug")
+	if err := projectEditCmd.RunE(projectEditCmd, []string{"cli-edit"}); err != nil {
+		t.Fatalf("projectEditCmd daemon failed: %v", err)
+	}
+
+	if _, err := st.GetProject("cli-edit"); err == nil {
+		t.Fatal("expected old slug to be gone")
+	}
+	p2, err := st.GetProject("cli-edited-slug")
+	if err != nil || p2.Slug != "cli-edited-slug" {
+		t.Fatalf("unexpected project after daemon slug edit: %+v err=%v", p2, err)
+	}
+}

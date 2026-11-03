@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/altenwald/backlog/pkg/client"
+	"github.com/altenwald/backlog/pkg/model"
 	"github.com/altenwald/backlog/pkg/store"
 	"github.com/spf13/cobra"
 )
@@ -56,12 +57,16 @@ var projectsCmd = &cobra.Command{
 
 var projectCmd = &cobra.Command{
 	Use:   "project",
-	Short: "Manage projects (new, delete)",
+	Short: "Manage projects (new, edit, delete)",
 }
 
 var (
 	newProjName string
 	newProjDesc string
+
+	editProjSlug string
+	editProjName string
+	editProjDesc string
 )
 
 var projectNewCmd = &cobra.Command{
@@ -122,11 +127,56 @@ var projectDeleteCmd = &cobra.Command{
 	},
 }
 
+var projectEditCmd = &cobra.Command{
+	Use:     "edit <slug>",
+	Aliases: []string{"update", "rename"},
+	Short:   "Edit a project's slug, name, or description",
+	Args:    cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		oldSlug := strings.ToLower(args[0])
+		var upd model.ProjectUpdate
+		if cmd.Flags().Changed("slug") {
+			upd.NewSlug = &editProjSlug
+		}
+		if cmd.Flags().Changed("name") {
+			upd.Name = &editProjName
+		}
+		if cmd.Flags().Changed("desc") {
+			upd.Description = &editProjDesc
+		}
+
+		c := client.NewClient(flagAPIURL)
+		if c.IsServerRunning() {
+			p, err := c.UpdateProject(oldSlug, upd)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("✔ Project '%s' (%s) updated successfully.\n", p.Slug, p.Name)
+		} else {
+			st, err := store.NewStore(flagDataDir)
+			if err != nil {
+				return err
+			}
+			p, err := st.UpdateProject(oldSlug, upd)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("✔ Project '%s' (%s) updated successfully.\n", p.Slug, p.Name)
+		}
+		return nil
+	},
+}
+
 func init() {
 	projectNewCmd.Flags().StringVarP(&newProjName, "name", "n", "", "Public display name of the project")
 	projectNewCmd.Flags().StringVar(&newProjDesc, "desc", "", "Project description")
 
+	projectEditCmd.Flags().StringVarP(&editProjSlug, "slug", "s", "", "New slug for the project")
+	projectEditCmd.Flags().StringVarP(&editProjName, "name", "n", "", "New display name of the project")
+	projectEditCmd.Flags().StringVar(&editProjDesc, "desc", "", "New project description")
+
 	projectCmd.AddCommand(projectNewCmd)
+	projectCmd.AddCommand(projectEditCmd)
 	projectCmd.AddCommand(projectDeleteCmd)
 
 	RootCmd.AddCommand(projectsCmd)

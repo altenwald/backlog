@@ -99,6 +99,38 @@ func (c *Client) CreateProject(slug, name, description string) (*model.Project, 
 	return &p, err
 }
 
+func (c *Client) UpdateProject(slug string, update model.ProjectUpdate) (*model.Project, error) {
+	body, err := json.Marshal(update)
+	if err != nil {
+		return nil, err
+	}
+	u := fmt.Sprintf("%s/api/projects/%s", c.baseURL, url.PathEscape(slug))
+	req, err := http.NewRequest(http.MethodPut, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		var errResp struct {
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&errResp) == nil && errResp.Error != "" {
+			return nil, fmt.Errorf("%s", errResp.Error)
+		}
+		return nil, fmt.Errorf("server error: %s", resp.Status)
+	}
+
+	var p model.Project
+	err = json.NewDecoder(resp.Body).Decode(&p)
+	return &p, err
+}
+
 func (c *Client) GetSummary(projectSlug string) (*model.Summary, error) {
 	resp, err := c.httpClient.Get(fmt.Sprintf("%s/api/projects/%s/summary", c.baseURL, url.PathEscape(projectSlug)))
 	if err != nil {

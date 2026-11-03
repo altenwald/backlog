@@ -11,7 +11,9 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/altenwald/backlog/pkg/model"
+	"github.com/altenwald/backlog/pkg/notify"
 	"github.com/altenwald/backlog/pkg/store"
+	"strings"
 )
 
 //go:embed assets/icon.png
@@ -35,6 +37,7 @@ type BacklogApp struct {
 	taskPlacements map[string]taskPlacement
 	selectedTaskID string
 
+	rightTabs     *container.AppTabs
 	specView      *SpecView
 	addTaskButton *widget.Button
 }
@@ -58,6 +61,10 @@ func NewBacklogApp(st store.Backend) *BacklogApp {
 		window:  w,
 		store:   st,
 	}
+
+	notify.SetClickHandler(func(slug, taskID string) {
+		bApp.NavigateToTask(slug, taskID)
+	})
 
 	bApp.buildUI()
 	bApp.configureNetwork()
@@ -137,6 +144,37 @@ func (ba *BacklogApp) buildUI() {
 		menu.ShowAtPosition(fyne.CurrentApp().Driver().AbsolutePositionForObject(ba.projectSelect).Add(fyne.NewPos(0, ba.projectSelect.Size().Height)))
 	})
 
+	editProjectBtn := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
+		activeSlug := ba.store.GetActiveProjectSlug()
+		if activeSlug == "" {
+			return
+		}
+		if strings.Contains(activeSlug, "::") {
+			dialog.ShowInformation("Remote Project", "Edit the project on its owning machine.", ba.window)
+			return
+		}
+		p, err := ba.store.GetProject(activeSlug)
+		if err != nil || p == nil {
+			if err != nil {
+				dialog.ShowError(err, ba.window)
+			}
+			return
+		}
+		ShowEditProjectDialog(ba.window, *p, func(newSlug, name, desc string) {
+			upd := model.ProjectUpdate{
+				NewSlug:     &newSlug,
+				Name:        &name,
+				Description: &desc,
+			}
+			if updated, err := ba.store.UpdateProject(activeSlug, upd); err == nil {
+				_ = ba.store.SetActiveProject(updated.Slug)
+			} else {
+				dialog.ShowError(err, ba.window)
+			}
+		})
+	})
+	editProjectBtn.Importance = widget.LowImportance
+
 	newProjectBtn := widget.NewButtonWithIcon("New project", theme.FolderNewIcon(), func() {
 		ShowNewProjectDialog(ba.window, func(slug, name, desc string) {
 			if _, err := ba.store.CreateProject(slug, name, desc); err == nil {
@@ -172,6 +210,7 @@ func (ba *BacklogApp) buildUI() {
 	headerLeft := container.NewHBox(
 		widget.NewLabelWithStyle("Backlog", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		container.NewGridWrap(fyne.NewSize(210, 38), ba.projectSelect),
+		editProjectBtn,
 		newProjectBtn,
 		deleteProjectBtn,
 		widget.NewButton("Sharing", ba.showSharing),
@@ -250,14 +289,14 @@ func (ba *BacklogApp) buildUI() {
 	// Specification: section index plus a per-section preview/editor
 	ba.specView = NewSpecView(ba.store, ba.window)
 
-	rightTabs := container.NewAppTabs(
+	ba.rightTabs = container.NewAppTabs(
 		container.NewTabItemWithIcon("Task", theme.ListIcon(), container.NewPadded(ba.detailView.Container)),
 		container.NewTabItemWithIcon("Progress", theme.HistoryIcon(), container.NewPadded(ba.burnUpChart.Container)),
 		container.NewTabItemWithIcon("Specification", theme.DocumentIcon(), container.NewPadded(ba.specView.Container)),
 	)
 
 	// Master-detail Split view
-	split := container.NewHSplit(leftPane, rightTabs)
+	split := container.NewHSplit(leftPane, ba.rightTabs)
 	split.SetOffset(0.40)
 
 	ba.window.SetContent(container.NewPadded(container.NewBorder(container.NewVBox(header, widget.NewSeparator()), nil, nil, nil, split)))
@@ -370,12 +409,39 @@ func (ba *BacklogApp) refreshTasks() {
 
 	if selectedIndex >= 0 {
 		ba.tasksList.Select(selectedIndex)
+		ba.tasksList.ScrollTo(selectedIndex)
 	} else {
 		ba.selectedTaskID = ba.displayedTasks[0].ID
 		ba.tasksList.UnselectAll()
 		ba.tasksList.Select(0)
 		ba.detailView.ShowTask(ba.displayedTasks[0])
 	}
+}
+
+// NavigateToTask activates the app window, switches to project slug (if needed),
+// focuses on the task tab, and selects the specified task.
+func (ba *BacklogApp) NavigateToTask(slug, taskID string) {
+	fyne.Do(func() {
+		ba.window.Show()
+		ba.window.RequestFocus()
+		activeSlug := ba.store.GetActiveProjectSlug()
+		if slug != "" && slug != activeSlug {
+			_ = ba.store.SetActiveProject(slug)
+		}
+		if ba.rightTabs != nil && len(ba.rightTabs.Items) > 0 {
+			ba.rightTabs.SelectIndex(0)
+		}
+		if taskID != "" {
+			ba.selectedTaskID = taskID
+			if ba.filterBar != nil {
+				ba.filterBar.Reset()
+			}
+			if ba.summaryBar != nil {
+				ba.summaryBar.SetSelectedSize(nil)
+			}
+		}
+		ba.refreshAll()
+	})
 }
 
 func (ba *BacklogApp) refreshSpec() {

@@ -43,6 +43,9 @@ func (r *Remote) SetActiveProject(slug string) error { r.Select(slug); return ni
 func (r *Remote) CreateProject(string, string, string) (*model.Project, error) {
 	return nil, errors.New("create projects on the owning machine")
 }
+func (r *Remote) UpdateProject(string, model.ProjectUpdate) (*model.Project, error) {
+	return nil, errors.New("edit projects on the owning machine")
+}
 func (r *Remote) DeleteProject(string) error {
 	return errors.New("delete projects on the owning machine")
 }

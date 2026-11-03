@@ -284,6 +284,123 @@ func (s *projectDB) CreateProject(slug, name, description string) (*model.Projec
 	return p, nil
 }
 
+func (s *projectDB) UpdateProject(slug string, upd model.ProjectUpdate) (*model.Project, error) {
+	slug = s.resolveSlug(s.db, slug)
+	if err := projectExists(s.db, slug); err != nil {
+		return nil, err
+	}
+
+	targetSlug := slug
+	if upd.NewSlug != nil && strings.TrimSpace(*upd.NewSlug) != "" {
+		targetSlug = strings.ToLower(strings.TrimSpace(*upd.NewSlug))
+	} else if upd.Slug != nil && strings.TrimSpace(*upd.Slug) != "" {
+		targetSlug = strings.ToLower(strings.TrimSpace(*upd.Slug))
+	}
+
+	if targetSlug == "" || strings.Contains(targetSlug, "::") {
+		return nil, errors.New("project slug cannot be empty or contain ::")
+	}
+
+	if upd.Name != nil && strings.TrimSpace(*upd.Name) == "" {
+		return nil, errors.New("project name cannot be empty")
+	}
+
+	now := time.Now()
+	var updated *model.Project
+
+	err := s.withTx(func(tx *sql.Tx) error {
+		var curName, curDesc string
+		var curOpen bool
+		var curInsertedAt time.Time
+		var insStr, oldUpdStr string
+		err := tx.QueryRow(`SELECT name, description, open, inserted_at, updated_at FROM projects WHERE slug = ?`, slug).
+			Scan(&curName, &curDesc, &curOpen, &insStr, &oldUpdStr)
+		if err != nil {
+			return err
+		}
+		curInsertedAt = parseTime(insStr)
+		if prev := parseTime(oldUpdStr); !now.After(prev) {
+			now = prev.Add(time.Nanosecond)
+		}
+
+		newName := curName
+		if upd.Name != nil {
+			newName = strings.TrimSpace(*upd.Name)
+		}
+		newDesc := curDesc
+		if upd.Description != nil {
+			newDesc = strings.TrimSpace(*upd.Description)
+		}
+
+		if targetSlug != slug {
+			if projectExists(tx, targetSlug) == nil {
+				return fmt.Errorf("project '%s' already exists", targetSlug)
+			}
+
+			if _, err := tx.Exec(`PRAGMA defer_foreign_keys = ON;`); err != nil {
+				return err
+			}
+
+			if _, err := tx.Exec(`UPDATE projects SET slug = ?, name = ?, description = ?, updated_at = ? WHERE slug = ?`,
+				targetSlug, newName, newDesc, formatTime(now), slug); err != nil {
+				return err
+			}
+
+			if _, err := tx.Exec(`UPDATE tasks SET project_slug = ? WHERE project_slug = ?`, targetSlug, slug); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE task_deps SET project_slug = ? WHERE project_slug = ?`, targetSlug, slug); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE spec_sections SET project_slug = ? WHERE project_slug = ?`, targetSlug, slug); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE spec_links SET project_slug = ? WHERE project_slug = ?`, targetSlug, slug); err != nil {
+				return err
+			}
+
+			currActive, _ := getSetting(tx, settingActiveProject)
+			if currActive == slug {
+				if err := setSetting(tx, settingActiveProject, targetSlug); err != nil {
+					return err
+				}
+			}
+		} else {
+			if _, err := tx.Exec(`UPDATE projects SET name = ?, description = ?, updated_at = ? WHERE slug = ?`,
+				newName, newDesc, formatTime(now), slug); err != nil {
+				return err
+			}
+		}
+
+		updated = &model.Project{
+			Slug:        targetSlug,
+			Name:        newName,
+			Description: newDesc,
+			Open:        curOpen,
+			InsertedAt:  curInsertedAt,
+			UpdatedAt:   now,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	tasks, err := loadTasks(s.db, targetSlug, "", nil)
+	if err == nil {
+		updated.Tasks = tasks
+	} else {
+		updated.Tasks = []model.Task{}
+	}
+
+	go s.notify(Event{
+		Type:        EventProjectUpdated,
+		ProjectSlug: targetSlug,
+	})
+
+	return updated, nil
+}
+
 func insertProject(q querier, p *model.Project, nextTaskID int) error {
 	_, err := q.Exec(`INSERT INTO projects(slug, name, description, next_task_id, inserted_at, updated_at, open)
 		VALUES(?, ?, ?, ?, ?, ?, ?)`,

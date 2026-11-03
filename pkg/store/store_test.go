@@ -579,3 +579,115 @@ func TestUpdateProjectSpecification(t *testing.T) {
 		t.Fatalf("reloaded project spec mismatch: %v / %q", err, spec2)
 	}
 }
+
+func TestUpdateProject(t *testing.T) {
+	st, tmpDir := setupTestStore(t)
+	defer os.RemoveAll(tmpDir)
+
+	oldSlug := "my-app"
+	_, err := st.CreateProject(oldSlug, "My App", "Initial description")
+	if err != nil {
+		t.Fatalf("CreateProject failed: %v", err)
+	}
+	_ = st.SetActiveProject(oldSlug)
+
+	// Add tasks with dependencies
+	t1, err := st.AddTask(oldSlug, model.Task{Title: "Task 1"})
+	if err != nil {
+		t.Fatalf("AddTask failed: %v", err)
+	}
+	t2, err := st.AddTask(oldSlug, model.Task{Title: "Task 2", DependsOn: []string{t1.ID}})
+	if err != nil {
+		t.Fatalf("AddTask failed: %v", err)
+	}
+
+	// Add spec section
+	_, err = st.AddSpecSection(oldSlug, "sec-1", "Overview", "Project overview", 0)
+	if err != nil {
+		t.Fatalf("AddSpecSection failed: %v", err)
+	}
+
+	// 1. Update name and description only
+	newName := "Renamed App"
+	newDesc := "Updated description"
+	upd1, err := st.UpdateProject(oldSlug, model.ProjectUpdate{
+		Name:        &newName,
+		Description: &newDesc,
+	})
+	if err != nil {
+		t.Fatalf("UpdateProject (name/desc) failed: %v", err)
+	}
+	if upd1.Name != newName || upd1.Description != newDesc || upd1.Slug != oldSlug {
+		t.Fatalf("unexpected project after update: %+v", upd1)
+	}
+
+	// 2. Update slug
+	newSlug := "new-app-slug"
+	upd2, err := st.UpdateProject(oldSlug, model.ProjectUpdate{
+		NewSlug: &newSlug,
+	})
+	if err != nil {
+		t.Fatalf("UpdateProject (slug) failed: %v", err)
+	}
+	if upd2.Slug != newSlug || upd2.Name != newName {
+		t.Fatalf("unexpected project after slug rename: %+v", upd2)
+	}
+
+	// Old slug should no longer exist
+	if _, err := st.GetProject(oldSlug); err == nil {
+		t.Fatalf("expected old slug %q to be gone", oldSlug)
+	}
+
+	// Active project setting should have been updated
+	if act := st.GetActiveProjectSlug(); act != newSlug {
+		t.Fatalf("expected active project %q, got %q", newSlug, act)
+	}
+
+	// Verify tasks and dependencies migrated to new slug
+	tasks, err := st.ListTasks(newSlug, model.TaskFilter{})
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("expected 2 tasks in %q, got %d err=%v", newSlug, len(tasks), err)
+	}
+	var foundT2 bool
+	for _, tk := range tasks {
+		if tk.ID == t2.ID {
+			foundT2 = true
+			if len(tk.DependsOn) != 1 || tk.DependsOn[0] != t1.ID {
+				t.Fatalf("task 2 dependencies lost: %+v", tk.DependsOn)
+			}
+		}
+	}
+	if !foundT2 {
+		t.Fatalf("task 2 not found under %q", newSlug)
+	}
+
+	// Verify spec section migrated
+	secs, err := st.ListSpecSections(newSlug)
+	if err != nil {
+		t.Fatalf("ListSpecSections failed: %v", err)
+	}
+	var foundSec bool
+	for _, s := range secs {
+		if s.ID == "sec-1" {
+			foundSec = true
+			break
+		}
+	}
+	if !foundSec {
+		t.Fatalf("spec section sec-1 missing under %q: %+v", newSlug, secs)
+	}
+
+	// 3. Slug collision check
+	otherSlug := "other-app"
+	_, _ = st.CreateProject(otherSlug, "Other App", "")
+	conflictSlug := otherSlug
+	if _, err := st.UpdateProject(newSlug, model.ProjectUpdate{NewSlug: &conflictSlug}); err == nil {
+		t.Fatal("expected error on slug conflict, got nil")
+	}
+
+	// 4. Invalid slug check
+	invalidSlug := "bad::slug"
+	if _, err := st.UpdateProject(newSlug, model.ProjectUpdate{NewSlug: &invalidSlug}); err == nil {
+		t.Fatal("expected error on invalid slug containing ::, got nil")
+	}
+}
