@@ -59,10 +59,29 @@ void backlogInitNotifications(void) {
     });
 }
 
+static inline NSString *safeString(const char *cStr) {
+    if (cStr == NULL) {
+        return @"";
+    }
+    NSString *s = [NSString stringWithUTF8String:cStr];
+    if (s == nil) {
+        s = [NSString stringWithCString:cStr encoding:NSISOLatin1StringEncoding];
+    }
+    return s ? s : @"";
+}
+
 bool backlogSendNativeNotification(const char *cTitle, const char *cSubtitle, const char *cBody, const char *cProjectSlug, const char *cTaskID) {
     if (!isBundled()) {
         return false;
     }
+
+    // Convert all C strings to Objective-C NSString objects BEFORE entering the async block.
+    // This avoids use-after-free since Go frees the C strings immediately upon returning.
+    NSString *title = safeString(cTitle);
+    NSString *subtitle = (cSubtitle != NULL && strlen(cSubtitle) > 0) ? safeString(cSubtitle) : nil;
+    NSString *body = safeString(cBody);
+    NSString *projectSlug = safeString(cProjectSlug);
+    NSString *taskID = safeString(cTaskID);
 
     backlogInitNotifications();
 
@@ -74,18 +93,18 @@ bool backlogSendNativeNotification(const char *cTitle, const char *cSubtitle, co
         }
 
         UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
-        content.title = [NSString stringWithUTF8String:cTitle];
-        if (cSubtitle != NULL && strlen(cSubtitle) > 0) {
-            content.subtitle = [NSString stringWithUTF8String:cSubtitle];
+        content.title = title;
+        if (subtitle != nil && subtitle.length > 0) {
+            content.subtitle = subtitle;
         }
-        content.body = [NSString stringWithUTF8String:cBody];
+        content.body = body;
         content.sound = [UNNotificationSound defaultSound];
         content.userInfo = @{
-            @"project_slug": [NSString stringWithUTF8String:cProjectSlug],
-            @"task_id": [NSString stringWithUTF8String:cTaskID],
+            @"project_slug": projectSlug,
+            @"task_id": taskID,
         };
 
-        NSString *identifier = [NSString stringWithFormat:@"backlog-%s-%s", cProjectSlug, cTaskID];
+        NSString *identifier = [NSString stringWithFormat:@"backlog-%@-%@", projectSlug, taskID];
         UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier
                                                                               content:content
                                                                               trigger:nil];
