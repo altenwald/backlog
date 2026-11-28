@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	native "github.com/altenwald/backlog/pkg/desktop"
+	"github.com/altenwald/backlog/pkg/model"
+	"github.com/altenwald/backlog/pkg/notify"
 	"github.com/altenwald/backlog/pkg/usage"
 	"github.com/gogpu/gogpu"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 )
 
 type usagePreferences struct {
@@ -244,6 +247,13 @@ func (b *preview) trayState() native.State {
 		entry.Checked = b.usagePrefs.enabled(name)
 		prefs = append(prefs, entry)
 	}
-	s.Items = append(s.Items, add("Refresh quotas", func() { b.usageMonitor.RequestRefresh() }), native.Item{Title: "Quota providers", Children: prefs}, native.Item{Separator: true}, add("Quit Backlog", b.quit))
+	s.Items = append(s.Items, add("Refresh quotas", func() { b.usageMonitor.RequestRefresh() }), native.Item{Title: "Quota providers", Children: prefs}, native.Item{Separator: true}, add("Test notification", func() {
+		go func() {
+			err := notify.New().NotifyHuman("", "Notification test", model.Task{ID: "test-" + fmt.Sprint(time.Now().UnixNano()), Title: "Backlog notifications are working.", Tier: model.Tier1})
+			if err != nil {
+				b.enqueue(b.serviceContext, func() { b.status = err.Error() })
+			}
+		}()
+	}), add("Quit Backlog", b.quit))
 	return s
 }

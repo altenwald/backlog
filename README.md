@@ -74,8 +74,11 @@ Linux, and the pure-Go Windows systray backend. The Windows-only systray module
 does not pull in the Fyne GUI or CGo.
 FreeBSD builds retain CLI/MCP; the GoGPU desktop is supported on macOS, Linux
 and Windows.
-On macOS, notifications use the existing no-CGo fallback; notification click
-navigation requires the optional CGo notification backend.
+On macOS, bundled applications use native UserNotifications through Go FFI,
+including the Backlog icon and navigation to the task when clicked. Standalone
+CLI processes retain the AppleScript fallback. Neither path requires CGo.
+Use **Test notification** in the tray menu to check delivery. macOS may silence
+banners while the display is shared or Focus is enabled.
 
 The resident menu includes project switching, overdue tasks with dates, and
 Codex/Claude/Antigravity quotas and DeepSeek credit balances. DeepSeek uses
