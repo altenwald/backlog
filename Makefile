@@ -3,7 +3,7 @@
 APP_NAME = Backlog
 BUNDLE_DIR = bin/$(APP_NAME).app
 MIN_MACOS_VER = 11.0
-MACOS_ENV = CGO_ENABLED=1 GOOS=darwin MACOSX_DEPLOYMENT_TARGET=$(MIN_MACOS_VER) CGO_CFLAGS="-mmacosx-version-min=$(MIN_MACOS_VER)" CGO_LDFLAGS="-mmacosx-version-min=$(MIN_MACOS_VER)"
+MACOS_ENV = CGO_ENABLED=0 GOOS=darwin
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -16,10 +16,11 @@ LDFLAGS = -s -w \
 	-X github.com/altenwald/backlog/pkg/version.BuildDate=$(BUILD_DATE)
 
 build:
-	$(MACOS_ENV) go build -ldflags="$(LDFLAGS)" -o bin/backlog ./cmd/backlog
+	$(MACOS_ENV) go build -ldflags="$(LDFLAGS)" -o bin/backlog.next ./cmd/backlog
+	mv bin/backlog.next bin/backlog
 
 test:
-	go test -v ./...
+	CGO_ENABLED=0 go test -v ./...
 
 bundle:
 	@echo "Building Universal binary for macOS $(MIN_MACOS_VER)+ (arm64 + amd64) [Version: $(VERSION)]..."
@@ -85,3 +86,17 @@ dmg-package:
 
 clean:
 	rm -rf bin/
+
+# Sample-data harness for the same GoGPU / Fluent production interface.
+.PHONY: preview-build preview
+preview-build:
+	cd experiments/gogpu && CGO_ENABLED=0 go build -o ../../bin/backlog-preview .
+
+preview: preview-build
+	./bin/backlog-preview
+
+.PHONY: preview-bundle
+preview-bundle: preview-build
+	mkdir -p "bin/Backlog Preview.app/Contents/MacOS"
+	cp bin/backlog-preview "bin/Backlog Preview.app/Contents/MacOS/backlog-preview"
+	cp experiments/gogpu/Info.plist "bin/Backlog Preview.app/Contents/Info.plist"

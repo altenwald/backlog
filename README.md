@@ -1,6 +1,6 @@
 # Backlog 📋
 
-**Backlog** is a high-performance visual task and priority manager engineered for developers and AI agents. It features a native **macOS / multiplatform desktop GUI** (powered by Fyne), an interactive **Burn-Up progress chart**, a resident **menu bar icon (System Tray)** with live status metrics, **multi-project** support, task **dependencies & blocking detection**, hierarchical subtask branching, a fast **CLI**, and a native **MCP (Model Context Protocol)** server.
+**Backlog** is a high-performance visual task and priority manager engineered for developers and AI agents. It features a native **macOS / multiplatform desktop GUI** (powered by GoGPU / Fluent), an interactive **Burn-Up progress chart**, **multi-project** support, task **dependencies & blocking detection**, hierarchical subtask branching, a fast **CLI**, and a native **MCP (Model Context Protocol)** server.
 
 Each project has its own **SQLite database** for portable backups. Share selected projects with other Backlog instances on the **local network**, with receiver-approved pairing and live updates across the GUI, CLI and MCP.
 
@@ -23,11 +23,11 @@ Each project has its own **SQLite database** for portable backups. Share selecte
 * **Branching Breakdown (`parent_id`)**: Decompose complex features and epics into manageable subtasks.
 * **Cascade Deletion**: Removing a parent task automatically and cleanly cascades to all its descendants.
 
-### 🖥️ Native Desktop GUI (Fyne)
+### 🖥️ Native Desktop GUI (GoGPU / Fluent)
 * **Master-Detail Layout**:
   * **Left Pane**: Searchable, filterable task list with hierarchical tree indentation, priority badges, effort sizes, blocking alerts, and assignee pills.
   * **Right Pane**: Tabs for task details, the Burn-Up progress chart, and the project specification.
-* **Markdown Renderer**: Formatted headers, code blocks, lists, quotes, and links for descriptions and resolution notes.
+* **Specification preview**: Headings, emphasis, lists, quotes, inline code and independently scrollable tables.
 * **Priority Tier Filters**:
   * `T1 · Blocker` (Red)
   * `T2 · Important` (Orange)
@@ -37,17 +37,11 @@ Each project has its own **SQLite database** for portable backups. Share selecte
 * **Effort Size Chips**: Filter by `XL`, `L`, `M`, `S`, `XS`.
 * **Keyboard Navigation**: Use `↑` / `↓` arrow keys to quickly navigate between tasks.
 
-### 🪟 Menu Bar / System Tray Resident App
-* **Always-Visible Metric**: Displays the active project and pending ratio at all times (`[Project] 4/12`).
-* **Overdue Warnings**: Displays `⚠️ N` when scheduled tasks are overdue, with direct clickable shortcuts to each overdue task in the menu.
-* **Instant Project Switcher**: Switch active projects directly from the menu bar.
-* **Quick Task Creation**: Instant shortcut to launch the "New Task" dialog.
-
 ### ⏰ Scheduled & Recurring Tasks
 * **Flexible Periodicities**: Configure recurrence rules including Daily (with weekdays-only option), Weekly (custom multi-week intervals and specific days), Monthly, Yearly, and After Completion (+N days after resolution).
 * **Auto-Regeneration**: Marking a recurring task as done automatically calculates the next due slot and persists the next occurrence.
 * **Dual Notifications ("Hacerse escuchar")**:
-  * **For Humans**: Audible system alert and native OS notification banner, persistent menu bar indicator, and direct clickable shortcuts in the tray.
+  * **For Humans**: Audible system alert and OS notification banner while Backlog is running.
   * **For AI Agents**: Proactive overdue warning banners injected into MCP responses, `get_overdue_tasks` tool, and `backlog://due-tasks` real-time resource.
 
 ### 🤖 AI Agent & MCP Integration
@@ -66,53 +60,44 @@ See [Sharing projects on the LAN](#sharing-projects-on-the-lan) for setup and ac
 
 ---
 
-## AI usage in the menu bar
+## Desktop migration
 
-After **Switch Project**, the tray menu shows Codex, Claude and Antigravity.
-Choose which providers to show in **Settings → AI Usage**. All three are enabled
-by default. Saving applies the selection immediately and remembers it on this
-machine. Disabled providers are hidden and skipped by subsequent quota captures.
-Each provider has up to two rows of ten cells: blue for the remaining 5-hour quota,
-green for the remaining weekly quota. Each cell represents approximately 10%.
-Gray cells are consumed quota. Missing or expired windows are omitted.
-When neither window is available, only the provider name with `(no data)` is shown.
-No reset dates are shown in the menu.
+The GoGPU / Fluent interface is now the default desktop in `backlog start`.
+Projects, tasks, completion, editing, dependencies, due dates, progress history
+and specification pages use the existing storage and LAN backend. CLI, REST,
+MCP, backups and recurrence continue to use the same services and file formats.
+Store events refresh the desktop; version checks reject stale task and page edits.
 
-On macOS, a native menu view draws identically sized cells. Other platforms use
-ten Unicode block-element characters as a monochrome fallback; their exact
-appearance depends on the system menu font. No emoji are used.
+The default build uses `CGO_ENABLED=0`. The Fyne GUI and its OpenGL/GLFW dependencies have been removed.
+Resident menus use Cocoa through Go FFI on macOS, StatusNotifierItem/D-Bus on
+Linux, and the pure-Go Windows systray backend. The Windows-only systray module
+does not pull in the Fyne GUI or CGo.
+FreeBSD builds retain CLI/MCP; the GoGPU desktop is supported on macOS, Linux
+and Windows.
+On macOS, notifications use the existing no-CGo fallback; notification click
+navigation requires the optional CGo notification backend.
 
-Capture is isolated in `pkg/usage`, behind `Provider.Capture(ctx)`. It runs in
-parallel in the background every two minutes, with a timeout per provider.
-Opening the menu only reads cached values. Data older than ten minutes, or past
-its reported reset time, is hidden until refreshed.
+The resident menu includes project switching, overdue tasks with dates, and
+Codex/Claude/Antigravity quotas and DeepSeek credit balances. DeepSeek uses
+`DEEPSEEK_API_KEY` when set, otherwise the existing official Harness session
+in `~/.dsh/.credentials.yaml` (`DSH_HOME` overrides that directory). Quota providers can be enabled or disabled in
+the menu; existing Fyne provider preferences are imported on first use. Closing
+the window hides it while REST, MCP, LAN and reminders keep running. Use
+**Open Backlog** to restore it or **Quit Backlog** to stop the application.
+On Linux without a StatusNotifierItem host, closing exits normally.
 
-- **Codex:** uses the installed `codex app-server` and its signed-in account.
-  Windows are identified by their duration, not their position in the response;
-  a plan that exposes only a weekly quota leaves the 5-hour row unavailable.
-- **Claude:** reads the Claude Code OAuth credential from the macOS Keychain
-  (`Claude Code-credentials`), or `.claude/.credentials.json` elsewhere, and
-  queries Anthropic's OAuth usage endpoint. When Claude Code credentials are
-  unavailable or expired, Backlog falls back to Claude Desktop's local plan usage
-  history (`plan-usage-history.json` in Claude's application support directory, or
-  a custom `CLAUDE_DESKTOP_DIR`). Backlog does not store or refresh credentials;
-  open Claude Code or Claude Desktop to refresh session quotas. A custom
-  `CLAUDE_CONFIG_DIR` uses that directory's credentials file.
-- **Antigravity:** runs `agy --print /usage --output-format json`. This is a quota
-  command, not a task for a model. When independent model groups have different
-  allowances, each row shows the lowest remaining percentage across available
-  groups, never their sum.
-
-The CLIs must be installed and signed in. Backlog also checks `~/.local/bin`,
-`/opt/homebrew/bin` and `/usr/local/bin` when the desktop PATH is minimal. Provider
-failures do not interrupt the menu or discard a still-fresh snapshot.
-
----
+**Migration limitations:** the former Fyne settings window is gone. MCP instructions remain
+configurable through `backlog settings`. Recurrence settings remain available
+through CLI/MCP; existing recurring tasks continue to regenerate on completion.
+Specification preview currently supports the formatting exercised by the visual
+trial (headings, emphasis, lists, quotes, inline code and scrollable tables);
+Markdown is preserved verbatim when editing. Emoji bitmaps use the macOS system
+font. This is not yet a complete Markdown/browser renderer.
 
 ## Installation & Build
 
 ### Requirements
-* Go 1.26.6+ (as specified in `go.mod`)
+* Go 1.27.1+ (as specified in `go.mod`)
 * macOS 11.0+ (Universal binary: Apple Silicon arm64 + Intel amd64) or Linux/Windows
 
 ### Build Commands
@@ -327,3 +312,13 @@ per-client project permissions are future extensions.
 ## License
 
 MIT License — Altenwald
+
+## GoGPU interface preview
+
+`make preview` runs the same desktop widgets with sample data and no storage
+access. `make preview-bundle` creates `bin/Backlog Preview.app` for visual checks.
+The main application is built with `make build` or `make bundle`; it connects
+to the existing project store instead of loading the sample specification.
+
+Both the main app and preview compile without CGo. Run `CGO_ENABLED=0 go test ./...`
+for the full suite. Local network tests require permission to bind loopback ports.

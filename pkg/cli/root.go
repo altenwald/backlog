@@ -17,9 +17,9 @@ var (
 
 var RootCmd = &cobra.Command{
 	Use:   "backlog",
-	Short: "Backlog — Visual task & priority manager with System Tray and MCP",
-	Long: `Backlog is a developer-centric task & priority manager featuring a Fyne desktop GUI,
-a resident System Tray menu bar icon, a rich CLI for terminal workflows,
+	Short: "Backlog — Visual task & priority manager with GoGPU and MCP",
+	Long: `Backlog is a developer-centric task & priority manager featuring a GoGPU desktop GUI,
+a rich CLI for terminal workflows,
 and a native MCP server for real-time integrations.`,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		ensureCLISymlink()

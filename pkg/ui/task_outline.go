@@ -1,3 +1,5 @@
+//go:build darwin || linux || windows
+
 package ui
 
 import "github.com/altenwald/backlog/pkg/model"

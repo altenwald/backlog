@@ -14,7 +14,7 @@ import (
 
 var startCmd = &cobra.Command{
 	Use:   "start",
-	Short: "Start desktop GUI with System Tray and MCP/REST background server",
+	Short: "Start desktop GUI with MCP/REST background server",
 	RunE:  runStartApp,
 }
 
@@ -69,7 +69,5 @@ func runStartApp(cmd *cobra.Command, args []string) error {
 		}
 	}()
 
-	app.Run()
-
-	return nil
+	return app.Run()
 }

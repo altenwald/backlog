@@ -16,7 +16,12 @@ type Window struct {
 	Available bool      `json:"available"`
 	ResetsAt  time.Time `json:"resets_at,omitempty"`
 }
+type Balance struct {
+	Currency string `json:"currency"`
+	Amount   string `json:"amount"`
+}
 type Quota struct {
+	Balances   []Balance `json:"balances,omitempty"`
 	FiveHour   Window    `json:"five_hour"`
 	Weekly     Window    `json:"weekly"`
 	CapturedAt time.Time `json:"captured_at"`
@@ -47,6 +52,7 @@ func used(value *float64, reset time.Time) Window {
 // Visible never treats missing, expired, or stale data as an exhausted allowance.
 func (q Quota) Visible(now time.Time) Quota {
 	if q.CapturedAt.IsZero() || now.Sub(q.CapturedAt) > 10*time.Minute {
+		q.Balances = nil
 		q.FiveHour.Available = false
 		q.Weekly.Available = false
 	}
@@ -124,4 +130,4 @@ func (m *Monitor) RequestRefresh() {
 	default:
 	}
 }
-func DefaultProviders() []Provider { return []Provider{Codex{}, Claude{}, Antigravity{}} }
+func DefaultProviders() []Provider { return []Provider{Codex{}, Claude{}, Antigravity{}, DeepSeek{}} }
