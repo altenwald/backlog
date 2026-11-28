@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/altenwald/backlog/pkg/notify"
-	"github.com/altenwald/backlog/pkg/scheduler"
 	"github.com/altenwald/backlog/pkg/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -21,7 +19,6 @@ type Server struct {
 	mcpServer  *server.MCPServer
 	store      store.Backend
 	port       int
-	scheduler  *scheduler.Scheduler
 }
 
 func NewServer(st store.Backend, port int) *Server {
@@ -35,7 +32,6 @@ func NewServer(st store.Backend, port int) *Server {
 		port:      port,
 		mcpServer: mcpSrv,
 		sseServer: sseSrv,
-		scheduler: scheduler.New(st, notify.New()),
 	}
 }
 
@@ -44,9 +40,8 @@ func (s *Server) GetMCPServer() *server.MCPServer {
 }
 
 func (s *Server) Start() error {
-	if s.scheduler != nil {
-		go s.scheduler.Start(context.Background())
-	}
+	// The desktop owns the task scheduler. Starting another here would send
+	// duplicate notification requests with the same IDs and cancel delivery.
 
 	// Start MCP SSE Server on port+1 (e.g. 8485)
 	mcpAddr := fmt.Sprintf("127.0.0.1:%d", s.port+1)

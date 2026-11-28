@@ -77,7 +77,7 @@ and Windows.
 On macOS, bundled applications use native UserNotifications through Go FFI,
 including the Backlog icon and navigation to the task when clicked. Standalone
 CLI processes retain the AppleScript fallback. Neither path requires CGo.
-Use **Test notification** in the tray menu to check delivery. macOS may silence
+macOS may silence
 banners while the display is shared or Focus is enabled.
 
 The resident menu includes project switching, overdue tasks with dates, and

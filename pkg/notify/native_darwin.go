@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -167,9 +166,7 @@ func initPlatform() {
 			task := nativeGoString(nativeSend(info, "objectForKey:", nativeString("task_id")))
 			// Complete promptly; UI navigation is queued by the registered click handler.
 			invokeNotificationBlock(completion)
-			if slug == "" && strings.HasPrefix(task, "test-") {
-				TriggerClick("", "")
-			} else if slug != "" && task != "" {
+			if slug != "" && task != "" {
 				TriggerClick(slug, task)
 			}
 		}, "v@:@@@?")

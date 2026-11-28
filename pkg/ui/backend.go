@@ -81,10 +81,6 @@ func (b *preview) startServices() func() {
 	notify.SetClickHandler(func(slug, id string) {
 		select {
 		case b.events <- func() {
-			if slug == "" && id == "" {
-				b.showWindow()
-				return
-			}
 			b.report(b.store.SetActiveProject(slug))
 			b.selectedID = id
 			b.refreshData()

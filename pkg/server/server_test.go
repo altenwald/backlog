@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,18 @@ import (
 	"github.com/altenwald/backlog/pkg/store"
 	"github.com/go-chi/chi/v5"
 )
+
+// The desktop already watches tasks and sends due notifications. The embedded
+// HTTP server must not start a second scheduler over the same store.
+type watchedStore struct {
+	*store.Store
+	watches atomic.Int32
+}
+
+func (s *watchedStore) Watch() (<-chan store.Event, func()) {
+	s.watches.Add(1)
+	return s.Store.Watch()
+}
 
 func TestServerLifecycle(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "backlog-server-test-*")
@@ -27,7 +40,8 @@ func TestServerLifecycle(t *testing.T) {
 	}
 
 	// Use an ephemeral port
-	srv := server.NewServer(st, 18484)
+	backend := &watchedStore{Store: st}
+	srv := server.NewServer(backend, 18484)
 	if srv.GetMCPServer() == nil {
 		t.Fatal("expected MCP server to be initialized")
 	}
@@ -37,6 +51,10 @@ func TestServerLifecycle(t *testing.T) {
 	}()
 
 	time.Sleep(100 * time.Millisecond)
+
+	if backend.watches.Load() != 0 {
+		t.Fatal("HTTP server started a duplicate task watcher/scheduler")
+	}
 
 	// Stop server
 	err = srv.Stop(context.Background())
