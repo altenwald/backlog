@@ -135,6 +135,8 @@ func (b *preview) updateDesktop() {
 			resident.OnReopen(b.queueDesktop(b.showWindow))
 		}
 		if menu := b.gpu.GetSystemMenu(gogpu.SystemMenuApplication); menu != nil {
+			menu.AddItem(gogpu.MenuItem{Title: "About Backlog", Role: gogpu.RoleAbout, Action: b.queueDesktop(b.showAbout)})
+			menu.AddItem(gogpu.NewSeparator())
 			menu.AddItem(gogpu.MenuItem{Title: "Open Backlog", Action: b.queueDesktop(b.showWindow)})
 			if opener, ok := b.tray.(interface{ ShowMenu() }); ok {
 				menu.AddItem(gogpu.MenuItem{Title: "Projects and quotas…", Action: b.queueDesktop(opener.ShowMenu)})

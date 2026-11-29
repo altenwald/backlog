@@ -28,6 +28,7 @@ type editForm struct {
 }
 
 func (b *preview) openForm(title string, fields []editField, save func([]editField) error) {
+	b.about = false
 	b.editor = &editForm{title: title, fields: fields, save: save}
 	b.tab = "Task"
 }

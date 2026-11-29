@@ -29,6 +29,7 @@ import (
 	"github.com/gogpu/ui/widget"
 	"log"
 	"strings"
+	"time"
 )
 
 type task struct {
@@ -68,6 +69,13 @@ type preview struct {
 	ratio             float32
 	specRatio         float32
 	dark, dirty       bool
+	appearanceFrom    float32
+	appearanceStart   time.Time
+	toolbarWidths     map[string]float32
+	hoverTool         *toolbarButton
+	hoverSince        time.Time
+	themeMode         int
+	about             bool
 }
 
 func RunPreview() {
@@ -91,6 +99,7 @@ func (b *preview) Run() error {
 	// Rebuild after event dispatch, never while the old widget tree handles input.
 	b.gpu.OnUpdate(func(float64) {
 		b.drainEvents()
+		b.applyAppearance()
 		b.updateDesktop()
 		if b.dirty {
 			b.dirty = false
@@ -173,18 +182,15 @@ func (b *preview) visible() []int {
 // Match pkg/ui/app.go: header, 40/60 split, left filters, right tabs.
 func (b *preview) rebuild() {
 	c := b.theme.Colors
-	const toolbarHeight float32 = 28
-	control := func(w widget.Widget) widget.Widget { return p.Box(w).Height(toolbarHeight) }
-	projectSelect := b.projectSelector()
 	header := p.HBox(
-		b.text("Backlog", 18).Bold(),
-		p.Box(projectSelect).Width(180).Height(toolbarHeight),
-		control(b.action("Edit project", false, func() { b.editProject(false) })), control(b.action("New project", false, func() { b.editProject(true) })),
-		control(b.action("Delete project", false, b.deleteProject)), control(b.action("Sharing", false, b.sharing)), control(b.action("Network", false, b.showNetwork)),
-		p.Expanded(p.Box()),
-		control(b.action("Light / dark", false, func() { b.dark = !b.dark; b.setTheme(); b.ui.SetTheme(b.theme.AsTheme()) })),
-		control(b.action("New task", false, func() { b.editTask(true) })),
-	).Gap(5).CrossAlign(p.CrossAxisCenter).Padding(10)
+		b.text("Backlog", 18).Bold(), p.Box(b.projectSelector()).Width(210).Height(32),
+		b.tool("edit", "Edit project", false, false, false, func() { b.editProject(false) }),
+		b.tool("newProject", "New project", false, false, false, func() { b.editProject(true) }),
+		b.tool("delete", "Delete project", false, true, false, b.deleteProject), b.toolbarSeparator(),
+		b.tool("sharing", "Sharing", false, false, false, b.sharing), b.tool("network", "Network", false, false, false, b.showNetwork),
+		p.Expanded(p.Box()), p.Box(b.themeSelector()).Width(120).Height(32), b.toolbarSeparator(),
+		b.tool("newTask", "New task", false, false, true, func() { b.editTask(true) }),
+	).Gap(6).CrossAlign(p.CrossAxisCenter).Padding(10)
 
 	open := 0
 	sizes := map[string]int{}
@@ -224,7 +230,7 @@ func (b *preview) rebuild() {
 		tierButtons = append(tierButtons, p.Expanded(b.action(fmt.Sprintf("%s (%d)", label, tiers[i]), b.tier == i, func() { b.tier = i })))
 	}
 	search := newTextField(textfield.Placeholder("Search tasks… (Enter)"), textfield.InitialValue(b.query), textfield.OnSubmit(func(s string) { b.change(func() { b.query = s }) }), textfield.PainterOpt(fluent.TextFieldPainter{Theme: b.theme}))
-	filters := p.HBox(p.Expanded(search), b.check("Overdue", b.overdue, func(v bool) { b.overdue = v }), b.check("Hide completed", b.hideDone, func(v bool) { b.hideDone = v })).Gap(6).CrossAlign(p.CrossAxisCenter)
+	filters := &centeredFilterRow{p.HBox(p.Expanded(p.Box(search).Height(32)), b.check("Overdue", b.overdue, func(v bool) { b.overdue = v }), b.check("Hide completed", b.hideDone, func(v bool) { b.hideDone = v })).Gap(14).Height(32)}
 	ids := b.visible()
 	list := listview.New(listview.ItemCount(len(ids)), listview.FixedItemHeight(66), listview.Divider(false), listview.SelectionModeOpt(listview.SelectionSingle), listview.OnItemClick(func(i int) {
 		if i >= 0 && i < len(ids) {
@@ -280,7 +286,7 @@ func (b *preview) rebuild() {
 	right := p.Box(tabs).Padding(8)
 
 	split := newDividerSplit(splitview.First(left), splitview.Second(right), splitview.InitialRatio(b.ratio), splitview.MinFirst(440), splitview.MinSecond(480), splitview.OnRatioChange(func(r float32) { b.ratio = r }))
-	b.ui.SetRoot(p.VBox(header, b.rule(), p.Expanded(split), b.rule(), b.muted(b.statusLine())).Gap(4).Padding(6).Background(c.Surface))
+	b.ui.SetRoot(&toolbarRoot{app: b, BoxWidget: p.Box(p.VBox(header, b.rule(), p.Expanded(split), b.rule(), b.muted(b.statusLine())).Gap(4).Padding(6).Background(c.Surface))})
 	b.gpu.RequestRedraw()
 }
 func parentOf(i int) int {
@@ -299,7 +305,7 @@ func (b *preview) check(label string, checked bool, fn func(bool)) widget.Widget
 	return checkbox.New(checkbox.LabelOpt(label), checkbox.Checked(checked), checkbox.OnToggle(func(v bool) { b.change(func() { fn(v) }) }), checkbox.PainterOpt(contrastCheckboxPainter{CheckboxPainter: fluent.CheckboxPainter{Theme: b.theme}, dark: b.dark, warning: label == "Overdue"}))
 }
 func (b *preview) badge(label string) widget.Widget {
-	return p.Box(b.text(label, 12)).PaddingXY(8, 4).Background(b.theme.Colors.AccentLight)
+	return &metadataTag{BoxWidget: p.Box().Width(float32(len([]rune(label)))*7 + 20).Height(24), label: label, theme: b.theme}
 }
 func (b *preview) paragraph(text string) widget.Widget {
 	lines := []widget.Widget{}
@@ -320,6 +326,9 @@ func (b *preview) paragraph(text string) widget.Widget {
 	return p.VBox(lines...).Gap(5)
 }
 func (b *preview) detail() widget.Widget {
+	if b.about {
+		return b.aboutView()
+	}
 	if b.editor != nil {
 		return b.formView()
 	}
@@ -327,10 +336,6 @@ func (b *preview) detail() widget.Widget {
 		return p.Box(b.text("Select a task or create one.", 14)).Padding(14)
 	}
 	t := b.tasks[b.selected]
-	action := "Complete"
-	if t.done {
-		action = "Reopen"
-	}
 	badges := []widget.Widget{b.badge(fmt.Sprintf("Tier %d", t.tier)), b.badge(t.size), b.badge(t.owner)}
 	if parent := b.parentOf(b.selected); parent >= 0 {
 		badges = append(badges, b.badge(fmt.Sprintf("Depends on #%s", b.taskID(parent))))
@@ -338,7 +343,7 @@ func (b *preview) detail() widget.Widget {
 	if t.due != "" {
 		badges = append(badges, b.dueLabel(t))
 	}
-	items := []widget.Widget{b.text(fmt.Sprintf("#%s: %s", b.taskID(b.selected), t.title), 20).Bold(), p.HBox(badges...).Gap(8), b.muted(b.taskDates(t)), p.HBox(b.action(action, !t.done, func() { b.setTaskDone(b.selected, !t.done) }), b.action("Edit", false, func() { b.editTask(false) }), b.action("Deprecate", false, b.deprecateTask), b.action("Delete", false, b.deleteTask)).Gap(6), b.rule(), b.text("Description", 15).Bold(), b.paragraph(t.description)}
+	items := []widget.Widget{b.text(fmt.Sprintf("#%s: %s", b.taskID(b.selected), t.title), 20).Bold(), p.HBox(badges...).Gap(8), b.muted(b.taskDates(t)), b.taskToolbar(t), b.rule(), b.text("Description", 15).Bold(), b.paragraph(t.description)}
 	if parent := b.parentOf(b.selected); parent >= 0 && !b.tasks[parent].done {
 		items = append(items, b.paragraph(fmt.Sprintf("Blocked by #%s: %s", b.taskID(parent), b.tasks[parent].title)))
 	}
